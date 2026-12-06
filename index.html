@@ -1546,7 +1546,8 @@ function renderSheet(){
       ${d.items.map((it, i) => `
       <div class="pitem">
         <div class="pi-top"><label class="vh" for="nm-${it.id}">Food name</label><input id="nm-${it.id}" type="text" data-i="${i}" data-f="name" value="${esc(it.name)}"><button class="rmbtn" data-act="rmItem" data-i="${i}">Remove</button></div>
-        ${it.portion ? `<div class="muted small" style="padding-left:8px">${esc(it.portion)}</div>` : ''}
+        <div class="muted small" style="padding-left:8px" data-portion="${it.id}" ${it.portion ? '' : 'hidden'}>${esc(it.portion)}</div>
+        <div class="small" style="padding-left:8px;color:var(--muted);font-weight:700" data-stat="${it.id}" ${it.stat ? '' : 'hidden'}>${esc(it.stat || '')}</div>
         <div class="pi-row"><div class="stepper" role="group" aria-label="Amount"><button data-act="qty" data-i="${i}" data-d="-1" aria-label="Less">−</button><span class="num">${fmtQty(it.qty)}</span><button data-act="qty" data-i="${i}" data-d="1" aria-label="More">+</button></div>
           <span class="mini" data-mini="${i}">${miniText(it)}</span></div>
         ${it.note ? `<div class="small" style="color:var(--warn);font-weight:700;padding-left:8px">${esc(it.note)}</div>` : ''}
@@ -1579,7 +1580,8 @@ async function analyze(){
     if (d.photoBlob && canImages) opts.images = [d.photoBlob];
     const res = await sample.json(buildPrompt(!!opts.images, note), opts);
     const items = cleanAiItems(res);
-    d.items = d.items.filter(i => i.src !== 'ai').concat(items);
+    const kept = d.items.filter(i => i.src !== 'ai' || i.manual), keptNames = new Set(kept.map(i => i.name.trim().toLowerCase()));
+    d.items = kept.concat(items.filter(i => !keptNames.has(i.name.trim().toLowerCase())));
     d.tip = typeof res?.kidney_tip === 'string' ? res.kidney_tip.slice(0, 300) : '';
     d.confidence = String(res?.confidence || '');
     if (!items.length) d.err = d.photoBlob ? 'No food was found in this photo. Try a clearer photo from above, or type what you ate.' : 'Could not work out any food from that. Try naming each item and how much.';
@@ -1598,6 +1600,46 @@ async function analyze(){
     if (draft === d) renderSheet();
     if (aiState !== 'ready') render();
   }
+}
+/* Renaming a food looks its numbers up again. Numbers typed by hand after that are kept. */
+async function relookup(it){
+  const name = it.name.trim(), d = draft;
+  if (it.lookName == null) it.lookName = it.origName ?? '';
+  if (!name || name.toLowerCase() === String(it.lookName).trim().toLowerCase()) return;
+  it.lookName = name;
+  const token = it.lookTok = uid();
+  const setStat = txt => { it.stat = txt; const el = document.querySelector(`[data-stat="${it.id}"]`); if (el){ el.textContent = txt; el.hidden = !txt; } };
+  setStat('Updating numbers…');
+  let found = null, portion = '', note = '';
+  if (aiReady() && sample){
+    try {
+      const res = await sample.json(buildPrompt(false, name) + '\nThis is ONE item the person renamed in their meal; if you list several parts, they will be added together.', {});
+      const xs = cleanAiItems(res);
+      if (xs.length){
+        found = { cal:0, pro:0, na:0, pot:0, phos:0 };
+        for (const x of xs) for (const k in found) found[k] += x.base[k];
+        portion = xs.map(x => x.portion).filter(Boolean).join(' + ').slice(0, 80);
+        note = xs.map(x => x.note).filter(Boolean).join('; ').slice(0, 120);
+      }
+    } catch(e){}
+  }
+  if (!found){
+    const m = matchFoods(name);
+    if (m.found.length){
+      found = { cal:0, pro:0, na:0, pot:0, phos:0 };
+      for (const x of m.found) for (const k in found) found[k] += x.base[k] * x.qty;
+      portion = m.found.map(x => (x.qty !== 1 ? fmtQty(x.qty) + ' ' : '') + x.portion).join(' + ').slice(0, 80);
+    }
+  }
+  if (draft !== d || it.lookTok !== token || !d.items.includes(it)) return;   // sheet closed, item removed or renamed again
+  if (!found){ setStat("Couldn't find numbers for this. Please check them."); return; }
+  for (const k in found) it.base[k] = Math.round(found[k] * 10) / 10;
+  it.portion = portion; it.note = note; it.manual = false; it.src = it.src === 'ai' ? 'ai' : 'renamed';
+  setStat('');
+  for (const n of NUTS){ const el = document.getElementById(`v-${it.id}-${n.k}`); if (el) el.value = it.base[n.k] || ''; }
+  const pe = document.querySelector(`[data-portion="${it.id}"]`); if (pe){ pe.textContent = portion; pe.hidden = !portion; }
+  refreshImpact();
+  toast(`Numbers updated for ${name}`);
 }
 async function onPhoto(file){
   if (!file) return;
@@ -1774,8 +1816,8 @@ document.addEventListener('input', e => {
   if (rdraft?.data && t.dataset.rv){ const v = Number(t.value), k = t.dataset.rv; if (Number.isFinite(v) && v > 0) rdraft.data.values[k] = { value: v, flag: '' }; else if (rdraft.manual) delete rdraft.data.values[k]; return; }
   if (draft && t.dataset.f && t.closest('#sheetPanel')){
     const it = draft.items[Number(t.dataset.i)]; if (!it) return;
-    if (t.dataset.f === 'name') it.name = t.value.slice(0, 80);
-    else { it.base[t.dataset.f] = Math.max(0, Number(t.value) || 0); refreshImpact(); }
+    if (t.dataset.f === 'name'){ if (it.origName == null) it.origName = it.name; it.name = t.value.slice(0, 80); }
+    else { it.base[t.dataset.f] = Math.max(0, Number(t.value) || 0); it.manual = true; refreshImpact(); }
     return;
   }
   if (t.dataset.goal){
@@ -1787,6 +1829,7 @@ document.addEventListener('change', e => {
   const t = e.target;
   if (t.dataset.goal || t.dataset.prof) render();
   if (onb && t.dataset.onb === 'salt'){ onb.v.salt = t.value; renderOnb(); }
+  if (draft && t.dataset.f === 'name' && t.closest('#sheetPanel')){ const it = draft.items[Number(t.dataset.i)]; if (it) relookup(it); }
 });
 document.addEventListener('toggle', e => { const d = e.target; if (draft && d.tagName === 'DETAILS' && d.dataset.i != null){ const it = draft.items[Number(d.dataset.i)]; if (it) it.open = d.open; } }, true);
 document.addEventListener('submit', e => {
@@ -1827,6 +1870,7 @@ document.addEventListener('submit', e => {
   S.weights[todayKey()] = Math.round(v * 10) / 10; persist(); render(); toast('Weight saved');
 });
 document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.dataset?.f === 'name' && e.target.closest('#sheetPanel')){ e.preventDefault(); e.target.blur(); return; }
   if (e.key === 'Escape' && onb) closeOnb();
   else if (e.key === 'Escape' && rdraft) closeReport();
   else if (e.key === 'Escape' && draft) closeDraft();
