@@ -327,6 +327,22 @@ h1,.hero .hi,.eat-q,.cheer,.win-t,.stagecard .big{font-weight:800;letter-spacing
 h1{font-size:2rem}.hero .hi{font-size:1.85rem}.eat-q{font-size:1.5rem}.cheer{font-size:1.2rem}.win-t{font-size:1.7rem}.stagecard .big{font-size:2.2rem}
 body{font-weight:500}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+/* onboarding + insights */
+input[type=time]{border:1px solid var(--line);background:var(--surface-2);border-radius:10px;padding:10px 12px;min-height:46px;width:100%}
+.onb{position:fixed;inset:0;z-index:60;background:var(--bg);background-image:radial-gradient(70% 45% at 100% 0%,var(--accent-soft),transparent 70%),radial-gradient(60% 40% at 0% 100%,var(--sun-soft),transparent 70%);overflow-y:auto;display:flex;justify-content:center}
+.onb-in{width:100%;max-width:520px;padding:calc(20px + env(safe-area-inset-top,0px)) 16px calc(24px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:18px;min-height:100%}
+.onb-top{display:flex;justify-content:space-between;align-items:center}
+.onb-dots{display:flex;gap:6px}.onb-dots i{width:8px;height:8px;border-radius:50%;background:var(--line)}.onb-dots i.on{background:var(--accent);width:22px;border-radius:99px}
+.onb h1{font-size:1.9rem;line-height:1.15;margin:0}
+.onb .lead{color:var(--muted);margin:0}
+.onb-big{font-size:1.6rem!important;font-weight:800;text-align:center;min-height:64px!important}
+.onb-row{display:flex;gap:10px;align-items:center}.onb-row .unit{font-weight:700;color:var(--muted)}
+.onb-foot{margin-top:auto;display:flex;gap:10px}.onb-foot .btn{flex:1;min-height:54px;font-size:1.05rem}
+.insights{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.insights li{display:flex;gap:12px;align-items:flex-start}
+.insights .ico{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-size:.95rem;background:var(--good-soft);color:var(--good)}
+.insights li.tip2 .ico{background:var(--info-soft);color:var(--info)}
+.insights li.care .ico{background:var(--warn-soft);color:var(--warn)}
 </style>
 
 <div id="app">
@@ -352,6 +368,7 @@ body{font-weight:500}
 <div id="rsheet" class="sheet" hidden role="dialog" aria-modal="true" aria-label="Check your report"><div class="sheet-panel" id="rsheetPanel"></div></div>
 
 <div id="sheet" class="sheet" hidden role="dialog" aria-modal="true" aria-label="Check your plate"><div class="sheet-panel" id="sheetPanel"></div></div>
+<div id="onb" class="onb" hidden role="dialog" aria-modal="true" aria-label="About you"><div class="onb-in" id="onbPanel"></div></div>
 <div id="toast" class="toast" hidden role="status"></div>
 <div id="win" class="win" hidden role="status" aria-live="polite"><div class="win-card"><div class="win-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z"/></svg></div><div class="win-t" id="winT"></div><div class="win-s" id="winS"></div><button class="btn primary" data-act="winClose" style="margin-top:10px;min-width:140px">Thank you</button></div></div>
 
@@ -372,6 +389,18 @@ const LIMIT_DEFAULTS = { na:2000, pot:2500, phos:1000 };
 const MEALS = ['Breakfast','Lunch','Snack','Dinner'];
 const MEAL_TIME = { Breakfast:'08:00', Lunch:'13:00', Snack:'17:00', Dinner:'20:30' };
 const QTY = [0.25,0.5,0.75,1,1.5,2,2.5,3,4];
+const COUNTRIES = ['India','Pakistan','Bangladesh','Nepal','Sri Lanka','United States','United Kingdom','Canada','Australia','United Arab Emirates','Saudi Arabia','Singapore',
+  'Afghanistan','Argentina','Austria','Bahrain','Belgium','Bhutan','Brazil','China','Denmark','Egypt','Fiji','Finland','France','Germany','Greece','Hong Kong','Indonesia','Iran','Iraq','Ireland','Israel','Italy','Japan','Jordan','Kenya','Kuwait','Malaysia','Maldives','Mauritius','Mexico','Myanmar','Netherlands','New Zealand','Nigeria','Norway','Oman','Philippines','Poland','Portugal','Qatar','Russia','South Africa','South Korea','Spain','Sweden','Switzerland','Taiwan','Tanzania','Thailand','Turkey','Uganda','Vietnam','Other'];
+// Asian BMI cut-offs (WHO 2004): overweight/obesity starts lower.
+const SALT = [
+  { k:'high',    label:'High salt',     sub:'Saltier than most homes, or extra salt at the table' },
+  { k:'regular', label:'Regular salt',  sub:'Normal home cooking' },
+  { k:'low',     label:'Low salt',      sub:'About a quarter to a third of the usual salt' },
+  { k:'none',    label:'No added salt', sub:'Nothing added while cooking or eating' },
+];
+// Food-list sodium for cooked dishes is stored for low-salt cooking; scale it to the person's cooking.
+const SALT_MUL = { high:4, regular:3, low:1, none:.4 };
+const ASIAN = new Set(['India','Pakistan','Bangladesh','Nepal','Sri Lanka','Bhutan','Maldives','Afghanistan','Singapore','Malaysia','Indonesia','Philippines','Thailand','Vietnam','Myanmar','China','Hong Kong','Taiwan','Japan','South Korea']);
 const LABS = [
   { k:'egfr',        label:'eGFR',          unit:'mL/min', lo:60,  hi:null },
   { k:'creatinine',  label:'Creatinine',    unit:'mg/dL',  lo:0.6, hi:1.3 },
@@ -503,7 +532,7 @@ function matchFoods(text){
     else { const w = part.split(/\s+/).find(x => NUMW[x] != null); if (w) q = NUMW[w]; }
     const [name, portion, , cal, pro, na, pot, phos, h] = best.f;
     found.push({ id: uid(), src: 'list', qty: nearQty(q || 1), open: false, name, portion, note: '',
-      base: { cal, pro, na: outside && h ? na * 3 : na, pot, phos } });
+      base: { cal, pro, na: h ? Math.round(na * (outside ? 3 : SALT_MUL[saltLevel()])) : na, pot, phos } });
   }
   return { found, missed, outside };
 }
@@ -522,10 +551,21 @@ const addDays = (k, n) => { const d = parseKey(k); d.setDate(d.getDate()+n); ret
 const fmtDate = (k, o={weekday:'short', day:'numeric', month:'short'}) => parseKey(k).toLocaleDateString('en-IN', o);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
 const fmtQty = q => ({0.25:'¼',0.5:'½',0.75:'¾',1.5:'1½',2.5:'2½'}[q] || String(q)) + '×';
-const autoLabel = () => { const h = new Date().getHours() + new Date().getMinutes()/60; return h < 10.5 ? 'Breakfast' : h < 15.5 ? 'Lunch' : h < 18.5 ? 'Snack' : 'Dinner'; };
+const labelFor = hm => { const [a, b] = String(hm).split(':').map(Number), h = (a || 0) + (b || 0)/60; return h < 4 ? 'Dinner' : h < 10.5 ? 'Breakfast' : h < 15.5 ? 'Lunch' : h < 18.5 ? 'Snack' : 'Dinner'; };
+const autoLabel = () => { const n = new Date(); return labelFor(`${n.getHours()}:${n.getMinutes()}`); };
 
 /* ---------- storage (this phone only) ---------- */
-function fresh(){ return { v:1, custom:{}, weights:{}, meals:[], reports:[], bp:[], lastBackup:null }; }
+function fresh(){ return { v:1, profile:{}, custom:{}, weights:{}, meals:[], reports:[], bp:[], lastBackup:null }; }
+function cleanProfile(p){
+  p = p && typeof p === 'object' ? p : {};
+  const o = {}, Y = new Date().getFullYear();
+  if (typeof p.name === 'string' && p.name.trim()) o.name = p.name.trim().replace(/\s+/g, ' ').slice(0, 40);
+  const h = Number(p.heightCm); if (h >= 100 && h <= 230) o.heightCm = Math.round(h);
+  const by = Number(p.birthYear); if (Number.isInteger(by) && by >= Y - 110 && by <= Y - 10) o.birthYear = by;
+  if (COUNTRIES.includes(p.country)) o.country = p.country;
+  if (SALT.some(x => x.k === p.salt)) o.salt = p.salt;
+  return o;
+}
 const SLOTS = ['Morning','Afternoon','Evening','Night'];
 function cleanBP(r){
   const s = Number(r?.sys), d = Number(r?.dia), p = Number(r?.pulse);
@@ -554,7 +594,7 @@ function normalize(d){
   if (d.custom && typeof d.custom === 'object') for (const n of NUTS) if (num(d.custom[n.k])) custom[n.k] = Number(d.custom[n.k]);
   const reports = Array.isArray(d.reports) ? d.reports.map(cleanReport).filter(Boolean) : [];
   const bp = Array.isArray(d.bp) ? d.bp.map(cleanBP).filter(Boolean) : [];
-  return { v:1, custom, weights:w, meals, reports, bp, lastBackup: d.lastBackup || null, lastStreak: Number(d.lastStreak) || 0, lastGreatDay: typeof d.lastGreatDay === 'string' ? d.lastGreatDay : '' };
+  return { v:1, profile: cleanProfile(d.profile), custom, weights:w, meals, reports, bp, lastBackup: d.lastBackup || null, lastStreak: Number(d.lastStreak) || 0, lastGreatDay: typeof d.lastGreatDay === 'string' ? d.lastGreatDay : '' };
 }
 function cleanStoredItem(it){
   const base = {}; for (const n of NUTS) base[n.k] = Math.max(0, Number(it?.base?.[n.k]) || 0);
@@ -593,19 +633,46 @@ function weightFlags(k){
   const lossPct = old ? (old - w) / old : 0;
   return { fluid, gain: Math.max(g2, g7), fluidWindow: g2 >= 1 ? '2 days' : '1 week', loss: lossPct >= 0.05, lossPct, old };
 }
+const ageNow = () => S.profile.birthYear ? new Date().getFullYear() - S.profile.birthYear : null;
+const country = () => S.profile.country || 'India';
+const saltLevel = () => S.profile.salt || 'low';
+const profileDone = () => !!(S.profile.heightCm && S.profile.birthYear && S.profile.country);
+// Weight used for calories and protein. Heavier bodies use an adjusted weight (KDOQI style): ideal + 25% of the extra.
+function basis(W){
+  const h = S.profile.heightCm, out = { B: W, bmi: null, adj: '' };
+  if (!W || !h) return out;
+  const m2 = (h / 100) ** 2, asian = ASIAN.has(country());
+  out.bmi = W / m2;
+  const ideal = (asian ? 22 : 23) * m2, obese = asian ? 27.5 : 30;
+  if (out.bmi >= obese){ out.B = ideal + 0.25 * (W - ideal); out.adj = 'high'; }
+  else if (out.bmi < 18.5) out.adj = 'low';
+  return out;
+}
 function goals(k){
-  const W = refWeight(k), f = weightFlags(k), c = S.custom, T = { W, flags:f, notes:[] };
-  if (c.cal) T.cal = { min:Math.round(c.cal*.85), target:c.cal, max:Math.round(c.cal*1.15), src:'yours' };
-  else if (W) T.cal = f.loss
-      ? { min:Math.round(30*W), target:Math.round(35*W), max:Math.round(40*W), src:'auto', raised:true }
-      : { min:Math.round(25*W), target:Math.round(30*W), max:Math.round(35*W), src:'auto' };
-  else T.cal = null;
-  if (c.pro) T.pro = { min:Math.round(c.pro*.75), target:c.pro, max:c.pro, src:'yours' };
-  else if (W) T.pro = { min:Math.round(.6*W), target:Math.round(.8*W), max:Math.round(.8*W), src:'auto' };
-  else T.pro = null;
+  const W = refWeight(k), f = weightFlags(k), c = S.custom, age = ageNow(), b = basis(W), B = b.B;
+  const T = { W, B, bmi: b.bmi, adj: b.adj, age, flags:f, notes:[], auto:{} };
+  if (B){
+    // kcal per kg: under 60 → 30–35, 60 and over → 25–30, age unknown → 25–35. Raised by 5 if underweight or losing weight.
+    let pk = age == null ? [25,30,35] : age < 60 ? [30,32,35] : [25,28,30];
+    const raised = f.loss || b.adj === 'low';
+    if (raised) pk = pk.map(x => x + 5);
+    T.auto.cal = { min:Math.round(pk[0]*B), target:Math.round(pk[1]*B), max:Math.round(pk[2]*B), src:'auto', raised };
+    T.auto.pro = { min:Math.round(.6*B), target:Math.round(.8*B), max:Math.round(.8*B), src:'auto' };
+  }
+  T.cal = c.cal ? { min:Math.round(c.cal*.85), target:c.cal, max:Math.round(c.cal*1.15), src:'yours' } : (T.auto.cal || null);
+  T.pro = c.pro ? { min:Math.round(c.pro*.75), target:c.pro, max:c.pro, src:'yours' } : (T.auto.pro || null);
   for (const x of ['na','pot','phos']) T[x] = { max: c[x] || LIMIT_DEFAULTS[x], src: c[x] ? 'yours' : 'auto' };
   if (f.fluid && T.na.max > 1500){ T.na = { max:1500, src:T.na.src, lowered:true, was:T.na.max }; }
   return T;
+}
+function basisText(T){
+  if (!T.W) return '';
+  const bits = [];
+  if (T.adj === 'high') bits.push(`Based on ${T.B.toFixed(1)} kg, adjusted for your height (you weigh ${T.W.toFixed(1)} kg)`);
+  else bits.push(`Based on your weight, ${T.W.toFixed(1)} kg`);
+  if (T.adj === 'low') bits.push('calories raised because your weight is low for your height');
+  if (T.age != null) bits.push(T.age < 60 ? 'calories set for under 60' : 'calories set for 60 and over');
+  return bits.join(' · ') + '.';
 }
 
 /* ---------- totals + status ---------- */
@@ -637,14 +704,25 @@ function status(n, v, T, ongoing){
 
 /* ---------- Claude (photo reading) ---------- */
 let sample = null, canImages = false, aiState = 'loading', downloads = null, perms = null, aiReason = '';
+const SALT_PROMPT = {
+  low: 'IMPORTANT: this person\'s home food is always cooked LOW SALT (roughly a quarter to a third of usual salt), so by default estimate sodium for low-salt home cooking.',
+  none: 'IMPORTANT: this person adds NO salt to home food, so by default count only the sodium naturally in the ingredients.',
+  regular: 'This person\'s home food is cooked with a normal amount of salt; estimate sodium for regular home cooking.',
+  high: 'This person\'s home food is cooked fairly salty (more than usual, or salt added at the table); estimate sodium on the high side for home cooking.',
+};
+const SALT_WORDS = { low:'low-salt', none:'no-added-salt', regular:'regular-salt', high:'quite salty' };
+const whoText = () => `a ${ageNow() ? ageNow() + '-year-old ' : ''}person in ${country()} with chronic kidney disease, who eats ${SALT_WORDS[saltLevel()]} home-cooked ${country() === 'India' ? 'Indian' : 'local'} food`;
+const homeFood = () => country() === 'India' ? 'Indian home food' : `home food typical in ${country()}`;
 function buildPrompt(hasPhoto, note){
   return [
-    'You help a person with chronic kidney disease (CKD stage 3b) in India log what they eat.',
+    `You help a person with chronic kidney disease (CKD stage 3b)${ageNow() ? `, aged ${ageNow()},` : ''} in ${country()} log what they eat.`,
     hasPhoto ? 'Look at the attached photo of food they are about to eat.' : 'They describe their food in words below.',
     note ? `What they told us: "${note.slice(0,600)}". Trust their counts and portion sizes over what the photo suggests.` : '',
-    'List each separate food or drink. IMPORTANT: this person\'s home food is always cooked LOW SALT (roughly a quarter to a third of usual salt), so by default estimate sodium for low-salt home cooking. Use normal restaurant-level salt ONLY for items they say were eaten outside (hotel, restaurant, dhaba, street food, party, wedding, a friend\'s or relative\'s house, takeaway, ordered in) or that are packaged/ready-made (namkeen, biscuits, bread, pickle, papad, sauces, instant noodles), which keep their real sodium.',
-    'Estimate the portion actually served, using Indian household measures (katori, roti/chapati count, cup, glass, piece, tablespoon) plus approximate grams.',
-    'For each item give nutrients for THAT portion: calories (kcal), protein (g), sodium (mg), potassium (mg), phosphorus (mg). Include salt in curries, and count pickle, papad, chutney, namkeen or salted buttermilk if present. Use Indian food composition values (IFCT) where you know them.',
+    'List each separate food or drink. ' + SALT_PROMPT[saltLevel()] + ' Use normal restaurant-level salt ONLY for items they say were eaten outside (hotel, restaurant, dhaba, street food, party, wedding, a friend\'s or relative\'s house, takeaway, ordered in) or that are packaged/ready-made (namkeen, biscuits, bread, pickle, papad, sauces, instant noodles), which keep their real sodium.',
+    country() === 'India'
+      ? 'Estimate the portion actually served, using Indian household measures (katori, roti/chapati count, cup, glass, piece, tablespoon) plus approximate grams.'
+      : `Estimate the portion actually served, using household measures common in ${country()} (bowl, cup, glass, piece, slice, tablespoon) plus approximate grams. Expect home food typical of ${country()}, but name whatever is actually there.`,
+    'For each item give nutrients for THAT portion: calories (kcal), protein (g), sodium (mg), potassium (mg), phosphorus (mg). Include salt in cooked dishes, and count pickles, papad, chutney, salty snacks or salted drinks if present.' + (country() === 'India' ? ' Use Indian food composition values (IFCT) where you know them.' : ` Use food composition values for ${country()} where you know them.`),
     'Reply with only JSON in exactly this shape:',
     '{"items":[{"name":"Toor dal","portion":"1 katori (about 150 g)","calories":160,"protein_g":9,"sodium_mg":350,"potassium_mg":380,"phosphorus_mg":160,"note":""}],"confidence":"medium","kidney_tip":"One short, practical sentence for a CKD 3b patient about this meal."}',
     '"note" is a few words only when an item is uncertain or a big kidney concern (for example "high potassium" or "very salty"). "confidence" is low, medium or high.',
@@ -824,7 +902,7 @@ function renderToday(){
   const meals = dayMeals(viewDate);
   const mealsCard = meals.length ? `<section class="card" aria-label="Meals"><h2 style="margin-bottom:12px">${isToday ? "Today's meals" : 'Meals'}</h2>${meals.map(m => {
     const t = sumItems(m.items);
-    return `<div class="meal"><div class="mealhead"><div><b>${esc(m.label)}</b> <span class="muted small num">${esc(m.time)}</span></div><button class="rmbtn" data-act="rmMeal" data-id="${esc(m.id)}">Remove</button></div>
+    return `<div class="meal"><div class="mealhead"><div><b>${esc(m.label)}</b> <span class="muted small num">${esc(fmtTime(m.time))}</span></div><span class="row" style="gap:6px"><button class="rmbtn" data-act="editMeal" data-id="${esc(m.id)}">Edit</button><button class="rmbtn" data-act="rmMeal" data-id="${esc(m.id)}">Remove</button></span></div>
       <ul class="mitems">${m.items.map(it => `<li><span>${esc(it.name)}${it.qty !== 1 ? ' <span class="muted small">' + fmtQty(it.qty) + '</span>' : ''}</span></li>`).join('')}</ul>
       <div class="mini">${miniFromTotals(t)}</div></div>`;
   }).join('')}</section>` : '';
@@ -849,7 +927,7 @@ function renderToday(){
   </section>
   ${mealsCard}`;
 }
-function greeting(){ const h = new Date().getHours(); return (h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening') + ', Sanjeev'; }
+function greeting(){ const h = new Date().getHours(); return (h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening') + (S.profile.name ? ', ' + esc(S.profile.name.split(' ')[0]) : ''); }
 function streak(){
   const has = k => S.meals.some(m => m.date === k);
   let k = todayKey(); if (!has(k)) k = addDays(k, -1);
@@ -914,6 +992,7 @@ function renderTrends(){
   const wNow = S.weights[today];
   return `
   <h1>Trends</h1>
+  ${insightsCard()}
   <div class="seg" role="group" aria-label="Time range">${[7,30].map(d => `<button data-act="range" data-d="${d}" aria-pressed="${trendDays === d}">Last ${d} days</button>`).join('')}</div>
   <section class="card stack">
     <div class="seg" role="group" aria-label="Nutrient">${NUTS.map(x => `<button data-act="tnut" data-k="${x.k}" aria-pressed="${trendNut === x.k}">${x.label}</button>`).join('')}</div>
@@ -924,6 +1003,103 @@ function renderTrends(){
   <section class="card stack">
     <div class="row" style="justify-content:space-between"><h2>Weight</h2><span class="row">${wNow ? `<b class="num">${wNow} kg</b>` : ''}<button class="linkbtn" data-tab-go="weight">${wNow ? 'Edit' : "Add today's"}</button></span></div>
     ${lineChart(today, Math.max(trendDays, 2))}
+  </section>`;
+}
+
+/* ---------- insights (worked out on the phone from the person's own data) ---------- */
+const toMin = hm => { const [h, m] = String(hm).split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
+function insights(){
+  const today = todayKey(), out = [];
+  const add = (tone, ico, text, w) => out.push({ tone, ico, text, w });
+  const day = k => { const t = dayTotals(k); return { k, t, T: goals(k), has: t.n > 0 }; };
+  const last = n => { const a = []; for (let i = 0; i < n; i++) a.push(day(addDays(today, -i))); return a; };
+  const d14 = last(14), wk = d14.slice(0, 7).filter(d => d.has && d.k !== today || (d.k === today && d.t.n >= 3)), prev = d14.slice(7).filter(d => d.has);
+  const under = ds => ds.filter(d => d.t.na <= d.T.na.max).length;
+
+  // 1. Sodium wins
+  if (wk.length >= 3){
+    const u = under(wk), pu = prev.length >= 3 ? under(prev) / prev.length : null;
+    if (u === wk.length) add('win', '★', `Sodium stayed under your limit on every day you logged this week (${u} of ${u}). That is exactly what protects your kidneys.`, 10);
+    else if (u / wk.length >= .6) add('win', '★', `Sodium stayed under your limit on ${u} of ${wk.length} days this week${pu != null && u / wk.length > pu ? ', better than the week before' : ''}.`, 8);
+  }
+  // 2. Protein streak
+  let ps = 0; for (const d of d14){ if (d.k === today && d.t.n < 3) continue; const g = d.T.pro; if (d.has && g && d.t.pro >= g.min && d.t.pro <= g.max) ps++; else break; }
+  if (ps >= 3) add('win', '✓', `Protein has been in your range ${ps} days in a row. Well balanced.`, 7);
+  // 3. Logging streak
+  const st = streak(); if (st >= 5) add('win', '✓', `You have logged your meals ${st} days in a row. Keeping track is half the work.`, 4);
+  // 4. Which meal brings the most sodium
+  const ms = S.meals.filter(m => m.date > addDays(today, -14));
+  if (ms.length >= 6){
+    const by = {}; let tot = 0;
+    for (const m of ms){ const na = sumItems(m.items).na; by[m.label] = (by[m.label] || 0) + na; tot += na; }
+    const [top, v] = Object.entries(by).sort((a, b) => b[1] - a[1])[0] || [];
+    const share = tot ? v / tot : 0;
+    if (top && share >= .4) add('tip2', '◔', `${top} gives you ${Math.round(share * 100)}% of your sodium over the last 2 weeks. Going easier on salt at ${top.toLowerCase()} would help the most.`, 6);
+  }
+  // 5. Potassium / phosphorus often over
+  const logged7 = d14.slice(0, 7).filter(d => d.has && d.k !== today);
+  const overK = logged7.filter(d => d.t.pot > d.T.pot.max).length, overP = logged7.filter(d => d.t.phos > d.T.phos.max).length;
+  if (overK >= 3) add('care', '!', `Potassium went over your limit on ${overK} of the last ${logged7.length} days. Soaking and boiling vegetables, then throwing away the water, lowers it.`, 6);
+  if (overP >= 3) add('care', '!', `Phosphorus went over your limit on ${overP} of the last ${logged7.length} days. Packaged foods, colas and processed cheese hide a lot of it.`, 5);
+
+  // BP readings with the day they belong to
+  const bp = bpSorted().filter(r => r.date > addDays(today, -30));
+  // 6. Late dinners and next-morning BP
+  const lateDays = new Set(S.meals.filter(m => toMin(m.time) >= toMin('21:30') || toMin(m.time) < 240).map(m => m.date));
+  const morning = bp.filter(r => r.slot === 'Morning');
+  const afterLate = morning.filter(r => lateDays.has(addDays(r.date, -1))).map(r => r.sys), afterEarly = morning.filter(r => !lateDays.has(addDays(r.date, -1)) && S.meals.some(m => m.date === addDays(r.date, -1))).map(r => r.sys);
+  let lateDone = false;
+  if (afterLate.length >= 2 && afterEarly.length >= 2){
+    const diff = Math.round(mean(afterLate) - mean(afterEarly));
+    if (diff >= 5){ add('tip2', '☾', `After late dinners (9:30 pm or later), your morning BP averaged ${diff} points higher. An earlier dinner may help.`, 7); lateDone = true; }
+  }
+  if (!lateDone){
+    const late7 = d14.slice(0, 7).filter(d => lateDays.has(d.k)).length;
+    if (late7 >= 3) add('tip2', '☾', `You ate after 9:30 pm on ${late7} of the last 7 days. Eating dinner 2 to 3 hours before bed is gentler on blood pressure and sleep.`, 4);
+  }
+  // 7. Low-salt days and BP
+  const naOf = k => { const t = dayTotals(k); return t.n >= 2 ? t.na : null; };
+  const lowNa = [], highNa = [];
+  for (const r of bp){ const na = naOf(r.date) ?? naOf(addDays(r.date, -1)); if (na == null) continue; const lim = goals(r.date).na.max; if (na <= lim * .8) lowNa.push(r.sys); else if (na > lim) highNa.push(r.sys); }
+  if (lowNa.length >= 2 && highNa.length >= 2){
+    const diff = Math.round(mean(highNa) - mean(lowNa));
+    if (diff >= 4) add('win', '♥', `On your lower-salt days, your BP averaged ${diff} points lower. Your effort shows up in the numbers.`, 9);
+  }
+  // 8. BP this week vs last week
+  const bpW = bp.filter(r => r.date > addDays(today, -7)).map(r => r.sys), bpP = bp.filter(r => r.date <= addDays(today, -7) && r.date > addDays(today, -14)).map(r => r.sys);
+  if (bpW.length >= 3 && bpP.length >= 3){
+    const diff = Math.round(mean(bpP) - mean(bpW));
+    if (diff >= 3) add('win', '♥', `Your upper BP is ${diff} points lower this week than the week before. Lovely progress.`, 9);
+    else if (diff <= -6) add('care', '!', `Your upper BP is ${-diff} points higher this week than the week before. Watch salt and keep checking; tell your doctor if it stays up.`, 6);
+  }
+  // 9. Morning vs evening BP
+  const ev = bp.filter(r => r.slot === 'Evening' || r.slot === 'Night').map(r => r.sys), mo = morning.map(r => r.sys);
+  if (mo.length >= 3 && ev.length >= 3){
+    const diff = Math.round(mean(mo) - mean(ev));
+    if (Math.abs(diff) >= 8) add('tip2', '◷', `Your BP tends to be ${Math.abs(diff)} points higher in the ${diff > 0 ? 'morning' : 'evening'}. Worth mentioning to your doctor at your next visit.`, 5);
+  }
+  // 10. Weight steady
+  const ws = []; for (let i = 0; i < 14; i++){ const w = S.weights[addDays(today, -i)]; if (w) ws.push(w); }
+  const fl = weightFlags(today);
+  if (ws.length >= 4 && Math.max(...ws) - Math.min(...ws) <= 1 && !fl.fluid) add('win', '✓', 'Your weight has stayed within 1 kg for 2 weeks, so there is no sign of fluid build-up.', 6);
+  // 11. Kidney function
+  const reps = sortedReports().map(r => ({ r, e: egfrOf(r) })).filter(x => x.e);
+  if (reps.length >= 2){
+    const a = reps[reps.length - 2].e.v, b = reps[reps.length - 1].e.v;
+    if (b - a >= 2) add('win', '★', `Your eGFR went up from ${fmt(a)} to ${fmt(b)} in your latest report.`, 10);
+    else if (Math.abs(b - a) < 2) add('win', '✓', `Your eGFR is stable (${fmt(a)} → ${fmt(b)}). Holding steady is a real win with kidney disease.`, 8);
+  }
+  // Up to 2 wins and 2 tips, best first
+  out.sort((x, y) => y.w - x.w);
+  const wins = out.filter(x => x.tone === 'win').slice(0, 2), tips = out.filter(x => x.tone !== 'win').slice(0, 2);
+  return [...wins, ...tips];
+}
+function insightsCard(){
+  const list = insights();
+  return `<section class="card stack"><h2>What we noticed</h2>
+    ${list.length ? `<ul class="insights">${list.map(x => `<li class="${x.tone}"><span class="ico" aria-hidden="true">${x.ico}</span><span>${esc(x.text)}</span></li>`).join('')}</ul>`
+      : '<p class="muted">Keep logging meals, BP and weight for a few days. Patterns and wins will show up here.</p>'}
   </section>`;
 }
 
@@ -1030,7 +1206,7 @@ function renderWeight(){
   </section>
   <section class="card stack">
     <h2>Goals from your weight</h2>
-    ${T.W ? `<p class="muted small">7-day average: <b class="num">${T.W.toFixed(1)} kg</b></p>
+    ${T.W ? `<p class="muted small">7-day average: <b class="num">${T.W.toFixed(1)} kg</b>. ${esc(basisText(T))}</p>
     <ul class="wlist">
       <li><span>Calories</span><b class="num">${fmt(T.cal.target)} kcal</b></li>
       <li><span>Protein</span><b class="num">${fmt(T.pro.min)}–${fmt(T.pro.max)} g</b></li>
@@ -1044,11 +1220,24 @@ function renderWeight(){
 /* ---------- render: Goals & data ---------- */
 function renderGoals(){
   const T = goals(todayKey()), W = T.W;
-  const autoText = { cal: W ? `${fmt(30*W)}` : '–', pro: W ? `${fmt(.8*W)}` : '–', na: '2,000', pot: '2,500', phos: '1,000' };
+  const A = T.auto, autoText = { cal: A.cal ? fmt(A.cal.target) : '–', pro: A.pro ? `${fmt(A.pro.min)}–${fmt(A.pro.max)}` : '–', na: '2,000', pot: '2,500', phos: '1,000' };
+  const P = S.profile, age = ageNow();
+  const about = `<section class="card stack">
+    <div><h2>About you</h2><p class="muted small" style="margin-top:4px">Used to set your daily goals and to help the food reader. Saved only on this phone.</p></div>
+    <div>
+      <div class="goalrow" style="grid-template-columns:auto 1fr"><label for="p-name" style="font-weight:700">Name</label><input id="p-name" data-prof="name" type="text" maxlength="40" value="${esc(P.name || '')}" placeholder="Optional"></div>
+      <div class="goalrow"><div><label for="p-height" style="font-weight:700">Height</label>${P.heightCm ? `<div class="muted small">${ftIn(P.heightCm)}</div>` : ''}</div><div class="inline-in"><input id="p-height" data-prof="height" type="number" inputmode="numeric" min="100" max="230" value="${P.heightCm ?? ''}" placeholder="cm"><span class="unit small">cm</span></div></div>
+      <div class="goalrow"><label for="p-age" style="font-weight:700">Age</label><div class="inline-in"><input id="p-age" data-prof="age" type="number" inputmode="numeric" min="10" max="110" value="${age ?? ''}" placeholder="years"><span class="unit small">yrs</span></div></div>
+      <div class="goalrow"><label for="p-country" style="font-weight:700">Country</label><select id="p-country" data-prof="country"><option value="" ${P.country ? '' : 'selected'}>Choose…</option>${COUNTRIES.map(c => `<option ${P.country === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
+      <div class="goalrow" style="border-bottom:none"><label for="p-salt" style="font-weight:700">Salt at home</label><select id="p-salt" data-prof="salt">${P.salt ? '' : '<option value="" selected>Choose…</option>'}${SALT.map(x => `<option value="${x.k}" ${P.salt === x.k ? 'selected' : ''}>${x.label}</option>`).join('')}</select></div>
+    </div>
+    ${T.W ? `<p class="small muted">${esc(basisText(T))}</p>` : '<p class="small muted">Add your weight on the Today tab to get calorie and protein goals.</p>'}
+  </section>`;
   const lb = S.lastBackup ? Math.floor((Date.now() - new Date(S.lastBackup)) / 864e5) : null;
   const counts = `${S.meals.length} meal${S.meals.length === 1 ? '' : 's'} and ${Object.keys(S.weights).length} weight entr${Object.keys(S.weights).length === 1 ? 'y' : 'ies'}`;
   return `
   <h1>Goals &amp; data</h1>
+  ${about}
   <section class="card stack">
     <div><h2>Daily goals</h2><p class="muted small" style="margin-top:4px">Leave empty for the standard amount, or type your doctor's number.</p></div>
     <div>
@@ -1059,7 +1248,7 @@ function renderGoals(){
   <section class="card stack">
     <div><h2>Your data</h2><p class="muted small" style="margin-top:4px">${counts}, saved only on this phone. Last backup: ${lb == null ? 'never' : lb === 0 ? 'today' : lb + ' day' + (lb === 1 ? '' : 's') + ' ago'}.</p></div>
     <div class="row">
-      <button class="btn primary" data-act="backup" ${downloads ? '' : 'disabled'}>Save a backup file</button>
+      <button class="btn primary" data-act="backup">Save a backup file</button>
       <label class="btn" for="restoreIn" style="display:inline-flex;align-items:center">Restore from backup</label>
     </div>
     <div id="restoreMsg"></div>
@@ -1143,16 +1332,16 @@ function extractPrompt(from, to, total){
 function tipsPrompt(values){
   const prev = sortedReports().slice(-3).map(r => ({ date: r.date, values: Object.fromEntries(Object.entries(r.values).map(([k,x]) => [k, x.value])) }));
   return [
-    'A man in India with chronic kidney disease, who eats low-salt home-cooked Indian food, got these new lab results: ' + JSON.stringify(Object.fromEntries(Object.entries(values).map(([k,x]) => [k, x.value]))) + '.',
+    'A ' + whoText().slice(2) + ' got these new lab results: ' + JSON.stringify(Object.fromEntries(Object.entries(values).map(([k,x]) => [k, x.value]))) + '.',
     prev.length ? 'His earlier results, oldest first: ' + JSON.stringify(prev) : '',
     'Reply with only JSON: {"summary":"One short plain-language sentence on how things look, mentioning any change from earlier results.","tips":["Tip 1","Tip 2","Tip 3"]}',
-    'tips: 3 to 5 short, kind, practical food and lifestyle tips (under 18 words each) that follow from these results and any changes, for Indian home food. Never mention medicines or doses.'
+    'tips: 3 to 5 short, kind, practical food and lifestyle tips (under 18 words each) that follow from these results and any changes, for ' + homeFood() + '. Never mention medicines or doses.'
   ].filter(Boolean).join('\n');
 }
 function reportPrompt(){
   const prev = sortedReports().slice(-3).map(r => ({ date: r.date, values: Object.fromEntries(Object.entries(r.values).map(([k,x]) => [k, x.value])) }));
   return [
-    'You are reading a medical lab report (the attached images are its pages) for a man in India with chronic kidney disease who eats low-salt home-cooked Indian food.',
+    'You are reading a medical lab report (the attached images are its pages) for ' + whoText() + '.',
     prev.length ? 'His earlier saved results, oldest first: ' + JSON.stringify(prev) : '',
     'Extract these values if present, converted to these units:',
     'egfr (mL/min/1.73m2, only if printed), creatinine (mg/dL; if µmol/L divide by 88.4), urea (mg/dL; if only BUN is given multiply by 2.14), potassium (mmol/L), sodium (mmol/L), phosphorus (mg/dL), calcium (mg/dL), hemoglobin (g/dL), uacr (urine albumin/creatinine ratio, mg/g; if mg/mmol multiply by 8.84), hba1c (%), uric_acid (mg/dL), bicarbonate (mmol/L), albumin (serum, g/dL).',
@@ -1160,7 +1349,7 @@ function reportPrompt(){
     'Reply with only JSON in this shape:',
     '{"report_date":"2026-11-20","lab":"Lab name","age":62,"sex":"male","values":{"creatinine":{"value":2.1,"flag":"high"},"potassium":{"value":5.3,"flag":"high"}},"summary":"One short plain-language sentence on how things look, mentioning any change from earlier results.","tips":["Tip 1","Tip 2","Tip 3"]}',
     'report_date is the sample/report date as YYYY-MM-DD, or "" if not shown. age and sex only if printed, else null.',
-    'tips: 3 to 5 short, kind, practical food and lifestyle tips (under 18 words each) that follow from THESE results and any changes, for Indian home food. Examples: which foods to cut back on if potassium or phosphorus is high, iron-rich options if haemoglobin is low. Never mention medicines or doses.',
+    'tips: 3 to 5 short, kind, practical food and lifestyle tips (under 18 words each) that follow from THESE results and any changes, for ' + homeFood() + '. Examples: which foods to cut back on if potassium or phosphorus is high, iron-rich options if haemoglobin is low. Never mention medicines or doses.',
     'If the images are not a lab report, reply {"values":{},"summary":"This does not look like a lab report.","tips":[]}'
   ].filter(Boolean).join('\n');
 }
@@ -1311,11 +1500,13 @@ function render(){
   const v = $('#view');
   v.innerHTML = tab === 'today' ? renderToday() : tab === 'trends' ? renderTrends() : tab === 'weight' ? renderWeight() : tab === 'bp' ? renderBPView() : tab === 'reports' ? renderReports() : renderGoals();
   renderBanner();
+  maybeOnb();
 }
 
 /* ---------- plate sheet ---------- */
 function openDraft(extra = {}){
-  if (!draft) draft = { date: viewDate, label: viewDate === todayKey() ? autoLabel() : 'Lunch', items: [], photoUrl: null, photoBlob: null, tip: '', confidence: '', note: '', busy: false, err: '', mode: 'photo' };
+  if (!draft){ const lab = viewDate === todayKey() ? autoLabel() : 'Lunch';
+    draft = { date: viewDate, label: lab, time: viewDate === todayKey() ? nowHM() : MEAL_TIME[lab], timeSet: false, labelSet: false, editId: null, items: [], photoUrl: null, photoBlob: null, tip: '', confidence: '', note: '', busy: false, err: '', mode: 'photo' }; }
   Object.assign(draft, extra);
   $('#sheet').hidden = false; document.body.style.overflow = 'hidden';
   renderSheet();
@@ -1325,7 +1516,8 @@ function closeDraft(){
   draft = null; $('#sheet').hidden = true; document.body.style.overflow = '';
 }
 function plateImpact(){
-  const t = sumItems(draft.items), day = dayTotals(draft.date), T = goals(draft.date);
+  const t = sumItems(draft.items), T = goals(draft.date);
+  const day = sumItems(dayMeals(draft.date).filter(m => m.id !== draft.editId).flatMap(m => m.items));
   return NUTS.map(n => {
     const after = day[n.k] + t[n.k], g = T[n.k];
     let cls = 'none', txt = '';
@@ -1344,7 +1536,7 @@ function renderSheet(){
   const hasPhoto = !!d.photoBlob;
   const retry = d.err && !d.busy && aiReady() && (d.note.trim() || hasPhoto) ? `<button class="btn" data-act="analyze">Try again</button>` : '';
   p.innerHTML = `
-    <div class="sheethead"><h2>Check your plate</h2><button class="iconbtn" data-act="closeSheet" aria-label="Close">✕</button></div>
+    <div class="sheethead"><h2>${d.editId ? 'Edit meal' : 'Check your plate'}</h2><button class="iconbtn" data-act="closeSheet" aria-label="Close">✕</button></div>
     ${d.photoUrl ? `<img class="photo" src="${d.photoUrl}" alt="Your food photo">` : ''}
     ${d.busy ? `<div class="card thinking"><span class="spinner" aria-hidden="true"></span><div style="flex:1"><b>Working it out…</b></div><button class="btn" data-act="stop">Stop</button></div>` : ''}
     ${d.err ? `<div class="alert warn" role="alert"><span>${esc(d.err)}</span>${retry ? `<div class="row" style="margin-top:6px">${retry}</div>` : ''}</div>` : ''}
@@ -1366,8 +1558,10 @@ function renderSheet(){
     </div>` : ''}
     ${d.busy ? '' : `<div class="row"><button class="btn" data-act="addBlank">+ Add an item by hand</button></div>`}
     ${d.items.length ? `
-    <div class="field"><span style="font-weight:700">Which meal?</span><div class="seg" role="group" aria-label="Meal">${MEALS.map(m => `<button data-act="label" data-m="${m}" aria-pressed="${d.label === m}">${m}</button>`).join('')}</div></div>` : ''}
-    <div class="sheetfoot">${d.items.length ? `<button class="btn primary eat-go" data-act="saveMeal" ${d.busy ? 'disabled' : ''}>Save to ${d.date === todayKey() ? 'today' : esc(fmtDate(d.date,{day:'numeric',month:'short'}))}</button>` : ''}</div>
+    <div class="field"><span style="font-weight:700">Which meal?</span><div class="seg" role="group" aria-label="Meal">${MEALS.map(m => `<button data-act="label" data-m="${m}" aria-pressed="${d.label === m}">${m}</button>`).join('')}</div></div>
+    <div class="field"><label for="mealTime">Time</label><input id="mealTime" type="time" value="${esc(d.time)}" style="font-size:1.15rem;font-weight:700"></div>` : ''}
+    ${d.editId && !d.items.length ? '<p class="muted">All items removed.</p>' : ''}
+    <div class="sheetfoot">${d.items.length ? `<button class="btn primary eat-go" data-act="saveMeal" ${d.busy ? 'disabled' : ''}>${d.editId ? 'Save changes' : `Save to ${d.date === todayKey() ? 'today' : esc(fmtDate(d.date,{day:'numeric',month:'short'}))}`}</button>` : d.editId ? '<button class="btn danger" data-act="delMeal" style="width:100%">Delete this meal</button>' : ''}</div>
   `;
 }
 function refreshImpact(){
@@ -1415,11 +1609,99 @@ async function onPhoto(file){
 }
 function saveMeal(){
   const d = draft; if (!d || !d.items.length) return;
-  const isToday = d.date === todayKey(), now = new Date();
-  S.meals.push({ id: uid(), date: d.date, label: d.label, time: isToday ? `${pad(now.getHours())}:${pad(now.getMinutes())}` : MEAL_TIME[d.label],
-    items: d.items.map(it => cleanStoredItem(it)) });
+  const time = /^\d\d:\d\d$/.test(d.time || '') ? d.time : (d.date === todayKey() ? nowHM() : MEAL_TIME[d.label]);
+  const items = d.items.map(it => cleanStoredItem(it));
+  if (d.editId){
+    const m = S.meals.find(x => x.id === d.editId);
+    if (m){ m.label = d.label; m.time = time; m.items = items; }
+    persist(); closeDraft(); render(); toast('Meal updated'); return;
+  }
+  S.meals.push({ id: uid(), date: d.date, label: d.label, time, items });
   persist(); closeDraft(); viewDate = d.date; tab = 'today'; render();
   mealWin(d);
+}
+function editMeal(id){
+  const m = S.meals.find(x => x.id === id); if (!m) return;
+  if (draft) closeDraft();
+  draft = null;
+  openDraft({ date: m.date, label: m.label, time: m.time, timeSet: true, labelSet: true, editId: m.id,
+    items: m.items.map(it => ({ ...cleanStoredItem(it), id: uid(), src: 'saved', open: false, note: '' })) });
+}
+
+/* ---------- onboarding (once, until height, age and country are known) ---------- */
+let onb = null, onbSeen = false;
+const ftIn = cm => { const t = Math.round(cm / 2.54), f = Math.floor(t / 12); return `${f} ft ${t - f*12} in`; };
+function maybeOnb(){
+  if (onbSeen || onb || profileDone()) return;
+  onbSeen = true;
+  const P = S.profile, steps = [];
+  if (!P.name) steps.push('name');
+  if (!P.heightCm) steps.push('height');
+  if (!P.birthYear) steps.push('age');
+  if (!P.country) steps.push('country');
+  if (!P.salt) steps.push('salt');
+  const repAge = [...S.reports].sort((a,b) => b.date.localeCompare(a.date)).find(r => r.age);
+  const prefillAge = repAge ? repAge.age + (new Date().getFullYear() - Number(repAge.date.slice(0,4))) : '';
+  onb = { steps, i: 0, err: '', v: { name: P.name || '', unit: 'cm', cm: P.heightCm || '', ft: '', inch: '', age: prefillAge, country: P.country || '', salt: P.salt || '' } };
+  $('#onb').hidden = false; document.body.style.overflow = 'hidden';
+  renderOnb();
+}
+function closeOnb(){ onb = null; $('#onb').hidden = true; document.body.style.overflow = ''; }
+function renderOnb(){
+  if (!onb) return;
+  const st = onb.steps[onb.i], v = onb.v, last = onb.i === onb.steps.length - 1, first = onb.i === 0;
+  const dots = onb.steps.map((_, j) => `<i class="${j === onb.i ? 'on' : ''}"></i>`).join('');
+  const intro = first ? `<p class="lead">Welcome! A few quick questions so your daily goals fit you. You can change these later in Goals.</p>` : '';
+  let body = '';
+  if (st === 'name') body = `<h1>What should we call you?</h1>${intro}
+    <label class="vh" for="onb-in">Your name</label><input id="onb-in" class="onb-big" type="text" data-onb="name" maxlength="40" autocomplete="given-name" value="${esc(v.name)}" placeholder="Your name">`;
+  else if (st === 'height') body = `<h1>How tall are you?</h1>${intro}<p class="lead">Height helps us set the right calories and protein for your body.</p>
+    <div class="seg" role="group" aria-label="Unit">${[['cm','Centimetres'],['ft','Feet and inches']].map(([k,l]) => `<button type="button" data-act="onbUnit" data-u="${k}" aria-pressed="${v.unit === k}">${l}</button>`).join('')}</div>
+    ${v.unit === 'cm'
+      ? `<div class="onb-row"><label class="vh" for="onb-in">Height in centimetres</label><input id="onb-in" class="onb-big" type="number" inputmode="numeric" data-onb="cm" min="100" max="230" value="${esc(v.cm)}" placeholder="165"><span class="unit">cm</span></div>`
+      : `<div class="onb-row"><label class="vh" for="onb-in">Feet</label><input id="onb-in" class="onb-big" type="number" inputmode="numeric" data-onb="ft" min="3" max="7" value="${esc(v.ft)}" placeholder="5"><span class="unit">ft</span><label class="vh" for="onb-in2">Inches</label><input id="onb-in2" class="onb-big" type="number" inputmode="numeric" data-onb="inch" min="0" max="11" value="${esc(v.inch)}" placeholder="6"><span class="unit">in</span></div>`}`;
+  else if (st === 'age') body = `<h1>How old are you?</h1>${intro}<p class="lead">Calorie needs change with age.</p>
+    <div class="onb-row"><label class="vh" for="onb-in">Age in years</label><input id="onb-in" class="onb-big" type="number" inputmode="numeric" data-onb="age" min="10" max="110" value="${esc(v.age)}" placeholder="55"><span class="unit">years</span></div>`;
+  else if (st === 'country') body = `<h1>Which country are you from?</h1>${intro}<p class="lead">So the food reader knows the dishes and portion sizes you eat.</p>
+    <label class="vh" for="onb-in">Country</label><select id="onb-in" class="onb-big" data-onb="country"><option value="" ${v.country ? '' : 'selected'}>Choose your country</option>${COUNTRIES.map(c => `<option ${v.country === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`;
+  else body = `<h1>Generally, how salty is the food cooked at home?</h1>${intro}<p class="lead">We use this to estimate sodium in home-cooked meals.</p>
+    <div class="stack" role="radiogroup" aria-label="Salt in home food" style="gap:10px">${SALT.map(x => `<label class="card row" style="gap:12px;align-items:center;cursor:pointer;padding:14px 16px;${v.salt === x.k ? 'outline:2px solid var(--accent)' : ''}"><input type="radio" name="onbSalt" data-onb="salt" value="${x.k}" ${v.salt === x.k ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--accent)"><span><b>${x.label}</b><br><span class="muted small">${x.sub}</span></span></label>`).join('')}</div>`;
+  $('#onbPanel').innerHTML = `<div class="onb-top"><div class="onb-dots" aria-label="Step ${onb.i + 1} of ${onb.steps.length}">${dots}</div><button type="button" class="linkbtn" data-act="onbLater">Later</button></div>
+    <form class="stack" data-form="onb" style="gap:16px;flex:1">${body}
+      ${onb.err ? `<div class="alert warn" role="alert">${esc(onb.err)}</div>` : ''}
+      <div class="onb-foot">${first ? '' : '<button type="button" class="btn" data-act="onbBack">Back</button>'}<button class="btn primary">${st === 'name' && !v.name.trim() ? 'Skip' : last ? 'Done' : 'Next'}</button></div>
+    </form>`;
+  if (st !== 'salt') setTimeout(() => $('#onb-in')?.focus(), 30);
+}
+function onbNext(){
+  const st = onb.steps[onb.i], v = onb.v, P = { ...S.profile };
+  onb.err = '';
+  if (st === 'name') P.name = v.name;
+  if (st === 'height'){
+    const cm = v.unit === 'cm' ? Number(v.cm) : (Number(v.ft) * 12 + (Number(v.inch) || 0)) * 2.54;
+    if (!(cm >= 100 && cm <= 230)){ onb.err = v.unit === 'cm' ? 'Enter your height in centimetres, for example 165.' : 'Enter feet and inches, for example 5 ft 6 in.'; renderOnb(); return; }
+    P.heightCm = cm;
+  }
+  if (st === 'age'){
+    const a = Number(v.age);
+    if (!(a >= 10 && a <= 110)){ onb.err = 'Enter your age in years.'; renderOnb(); return; }
+    P.birthYear = new Date().getFullYear() - Math.round(a);
+  }
+  if (st === 'country'){ if (!v.country){ onb.err = 'Choose your country.'; renderOnb(); return; } P.country = v.country; }
+  if (st === 'salt'){ if (!v.salt){ onb.err = 'Choose the one closest to your cooking.'; renderOnb(); return; } P.salt = v.salt; }
+  S.profile = cleanProfile(P); persist();
+  if (onb.i < onb.steps.length - 1){ onb.i++; renderOnb(); return; }
+  closeOnb(); render();
+  toast(`All set${S.profile.name ? ', ' + S.profile.name.split(' ')[0] : ''}! Your goals now fit you.`);
+}
+function setProfile(field, value){
+  const P = { ...S.profile };
+  if (field === 'name') P.name = value;
+  else if (field === 'height') P.heightCm = Number(value);
+  else if (field === 'age') P.birthYear = value === '' ? null : new Date().getFullYear() - Math.round(Number(value));
+  else P[field] = value;
+  if (field === 'height' && value === '') delete P.heightCm;
+  S.profile = cleanProfile(P); persist();
 }
 
 /* ---------- events ---------- */
@@ -1435,6 +1717,11 @@ document.addEventListener('click', async e => {
   if (b.getAttribute('aria-disabled') === 'true') return;
   const a = b.dataset.act, i = Number(b.dataset.i);
   switch (a){
+    case 'onbLater': closeOnb(); break;
+    case 'onbBack': if (onb && onb.i > 0){ onb.i--; onb.err = ''; renderOnb(); } break;
+    case 'onbUnit': if (onb){ onb.v.unit = b.dataset.u; renderOnb(); } break;
+    case 'editMeal': editMeal(b.dataset.id); break;
+    case 'delMeal': if (draft?.editId && arm('dm', b, 'Tap again to delete this meal')){ S.meals = S.meals.filter(m => m.id !== draft.editId); persist(); closeDraft(); render(); toast('Meal removed'); } break;
     case 'prevDay': viewDate = addDays(viewDate, -1); render(); break;
     case 'nextDay': if (viewDate < todayKey()){ viewDate = addDays(viewDate, 1); render(); } break;
     case 'goToday': viewDate = todayKey(); render(); break;
@@ -1458,7 +1745,7 @@ document.addEventListener('click', async e => {
     case 'addBlank': draft.items.push(blankItem()); renderSheet(); break;
     case 'rmItem': draft.items.splice(i, 1); renderSheet(); break;
     case 'qty': { const it = draft.items[i]; const idx = QTY.indexOf(it.qty) + Number(b.dataset.d); if (idx >= 0 && idx < QTY.length){ it.qty = QTY[idx]; renderSheet(); } break; }
-    case 'label': draft.label = b.dataset.m; renderSheet(); break;
+    case 'label': draft.label = b.dataset.m; draft.labelSet = true; if (!draft.timeSet && (draft.editId || draft.date !== todayKey())) draft.time = MEAL_TIME[draft.label]; renderSheet(); break;
     case 'saveMeal': saveMeal(); break;
     case 'perm': turnOnClaude(); break;
     case 'winClose': $('#win').hidden = true; break;
@@ -1475,6 +1762,13 @@ document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'noteIn' && draft){ draft.note = t.value; return; }
   if (t.id === 'eatIn'){ mainNote = t.value; return; }
+  if (onb && t.dataset.onb){ onb.v[t.dataset.onb] = t.value; if (t.dataset.onb === 'name'){ const btn = $('#onbPanel .onb-foot .primary'); if (btn && onb.steps[onb.i] === 'name') btn.textContent = t.value.trim() ? (onb.i === onb.steps.length - 1 ? 'Done' : 'Next') : 'Skip'; } if (t.dataset.onb === 'salt') renderOnb(); return; }
+  if (t.dataset.prof){ setProfile(t.dataset.prof, t.value); return; }
+  if (t.id === 'mealTime' && draft){
+    if (/^\d\d:\d\d$/.test(t.value)){ draft.time = t.value; draft.timeSet = true;
+      if (!draft.labelSet){ draft.label = labelFor(t.value); document.querySelectorAll('[data-act="label"]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.m === draft.label))); } }
+    return;
+  }
   if (t.dataset.bp){ bpForm[t.dataset.bp] = t.value; return; }
   if (rdraft?.data && t.dataset.rf === 'date'){ if (/^\d{4}-\d\d-\d\d$/.test(t.value)) rdraft.data.date = t.value; return; }
   if (rdraft?.data && t.dataset.rv){ const v = Number(t.value), k = t.dataset.rv; if (Number.isFinite(v) && v > 0) rdraft.data.values[k] = { value: v, flag: '' }; else if (rdraft.manual) delete rdraft.data.values[k]; return; }
@@ -1489,10 +1783,15 @@ document.addEventListener('input', e => {
     persist();
   }
 });
-document.addEventListener('change', e => { if (e.target.dataset.goal) render(); });
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.goal || t.dataset.prof) render();
+  if (onb && t.dataset.onb === 'salt'){ onb.v.salt = t.value; renderOnb(); }
+});
 document.addEventListener('toggle', e => { const d = e.target; if (draft && d.tagName === 'DETAILS' && d.dataset.i != null){ const it = draft.items[Number(d.dataset.i)]; if (it) it.open = d.open; } }, true);
 document.addEventListener('submit', e => {
   const f = e.target;
+  if (f.dataset.form === 'onb'){ e.preventDefault(); if (onb) onbNext(); return; }
   if (f.dataset.form === 'eat'){
     e.preventDefault();
     const text = mainNote.trim();
@@ -1528,7 +1827,8 @@ document.addEventListener('submit', e => {
   S.weights[todayKey()] = Math.round(v * 10) / 10; persist(); render(); toast('Weight saved');
 });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && rdraft) closeReport();
+  if (e.key === 'Escape' && onb) closeOnb();
+  else if (e.key === 'Escape' && rdraft) closeReport();
   else if (e.key === 'Escape' && draft) closeDraft();
   if ((e.key === 'Enter' || e.key === ' ') && e.target.classList?.contains('cam-btn')){ e.preventDefault(); $('#camIn').click(); }
 });
@@ -1539,15 +1839,31 @@ for (const id of ['#repCam', '#repIn']) $(id).addEventListener('change', e => { 
 /* ---------- backup / restore ---------- */
 let pendingRestore = null;
 async function doBackup(){
-  if (!downloads) return;
-  try {
-    const snapshot = { ...S, lastBackup: new Date().toISOString(), app: 'Kidney Plate' };
-    await downloads.save({ filename: `kidney-plate-backup-${todayKey()}.json`, data: JSON.stringify(snapshot, null, 1) });
-    S.lastBackup = snapshot.lastBackup; persist(); render(); toast('Backup saved');
-  } catch(e){
-    if (e?.code === 'declined') return;
-    toast(e?.code === 'host_unavailable' ? 'This app cannot save files. Open the link in a browser to back up.' : 'Could not save the backup. Try again.');
+  const snapshot = { ...S, lastBackup: new Date().toISOString(), app: 'Kidney Plate' };
+  const filename = `kidney-plate-backup-${todayKey()}.json`, data = JSON.stringify(snapshot, null, 1);
+  const done = () => { S.lastBackup = snapshot.lastBackup; persist(); render(); toast('Backup saved'); };
+  if (downloads){
+    try { await downloads.save({ filename, data }); done(); }
+    catch(e){
+      if (e?.code === 'declined') return;
+      toast(e?.code === 'host_unavailable' ? 'This app cannot save files. Open the link in a browser to back up.' : 'Could not save the backup. Try again.');
+    }
+    return;
   }
+  // Home-screen / browser version: share sheet on phones (Save to Files, Drive, WhatsApp…), plain download elsewhere.
+  try {
+    const file = new File([data], filename, { type: 'application/json' });
+    const touch = matchMedia('(pointer: coarse)').matches;
+    if (touch && navigator.canShare?.({ files: [file] })){
+      try { await navigator.share({ files: [file], title: 'Kidney Plate backup' }); done(); }
+      catch(e){ if (e?.name !== 'AbortError') toast('Could not save the backup. Try again.'); }
+      return;
+    }
+    const url = URL.createObjectURL(file), a = document.createElement('a');
+    a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    done();
+  } catch(e){ toast('Could not save the backup. Try again.'); }
 }
 $('#restoreIn').addEventListener('change', async e => {
   const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
