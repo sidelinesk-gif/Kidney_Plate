@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#2E7A6A">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Sanjeev's Plate">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<script>window.PLATE_AI_URL = "https://plate-ai.sidelinesk.workers.dev/";</script>
 <style>:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0}img{max-width:100%}[hidden]{display:none!important}</style>
 </head>
 <body>
@@ -381,6 +389,125 @@ const LABS = [
 ];
 const LBY = Object.fromEntries(LABS.map(l => [l.k, l]));
 
+/* ---------- built-in food list (works without Claude) ----------
+   Per usual portion. Sodium for cooked dishes = low-salt home cooking;
+   outside food multiplies it (h:1 marks home-cooked salted dishes). */
+const FOODS = [
+ ['Roti / chapati','1 medium',['roti','rotis','chapati','chapatis','chapathi','phulka','phulkas','fulka'],110,3,5,80,70,0],
+ ['Plain paratha','1',['paratha','parathas','parontha'],210,4,120,90,75,1],
+ ['Aloo paratha','1',['aloo paratha','alu paratha','aloo parantha'],290,6,200,300,90,1],
+ ['Naan','1',['naan','nan','butter naan','kulcha','tandoori roti'],260,8,250,100,90,1],
+ ['Bhature','1',['bhature','bhatura'],300,6,250,90,80,1],
+ ['Puri','1',['puri','puris','poori','pooris'],100,2,40,30,25,1],
+ ['Rice','1 katori',['rice','chawal','plain rice','steamed rice','boiled rice'],195,4,2,50,60,0],
+ ['Jeera rice','1 katori',['jeera rice','zeera rice'],230,4,100,60,65,1],
+ ['Pulao','1 katori',['pulao','pulav','veg pulao'],220,4,100,120,70,1],
+ ['Veg biryani','1 plate',['veg biryani'],380,8,250,300,140,1],
+ ['Chicken biryani','1 plate',['chicken biryani','biryani','biriyani'],500,25,300,450,250,1],
+ ['Khichdi','1 katori',['khichdi','khichri','khichadi'],180,6,120,200,110,1],
+ ['Dal','1 katori',['dal','daal','dhal','moong dal','toor dal','arhar dal','masoor dal','dal tadka','yellow dal'],150,9,120,350,150,1],
+ ['Dal makhani','1 katori',['dal makhani','maa ki dal','urad dal'],230,10,150,450,190,1],
+ ['Rajma','1 katori',['rajma','kidney beans'],210,11,150,550,200,1],
+ ['Chole','1 katori',['chole','chhole','chana masala','chickpeas','kabuli chana'],240,10,160,450,180,1],
+ ['Kala chana','1 katori',['kala chana','black chana'],200,10,120,450,170,1],
+ ['Sambar','1 katori',['sambar','sambhar'],120,5,180,300,90,1],
+ ['Rasam','1 katori',['rasam'],50,2,200,150,30,1],
+ ['Kadhi','1 katori',['kadhi','kadi'],150,5,150,200,110,1],
+ ['Curd / dahi','1 katori',['curd','dahi','yogurt','yoghurt'],60,3.5,45,150,95,0],
+ ['Raita','1 katori',['raita'],80,3,120,180,90,1],
+ ['Buttermilk','1 glass',['buttermilk','chaas','chhach','mattha'],40,2,60,120,70,1],
+ ['Lassi (sweet)','1 glass',['lassi','sweet lassi'],180,6,70,280,170,0],
+ ['Milk','1 cup',['milk','doodh','glass of milk'],120,6.5,90,300,190,0],
+ ['Tea with milk','1 cup',['tea','chai','masala chai'],70,2,25,90,55,0],
+ ['Coffee with milk','1 cup',['coffee','filter coffee'],80,2.5,30,140,60,0],
+ ['Paneer curry','1 katori',['paneer curry','paneer sabzi','matar paneer','palak paneer','shahi paneer','paneer butter masala','kadai paneer'],280,12,200,250,230,1],
+ ['Paneer','50 g',['paneer','cottage cheese'],145,9,15,50,70,0],
+ ['Mixed veg sabzi','1 katori',['sabzi','sabji','subzi','mixed veg','vegetable','vegetables','veg curry'],120,3,120,300,60,1],
+ ['Aloo sabzi','1 katori',['aloo','alu','potato','aloo sabzi','aloo gobi','dum aloo','jeera aloo'],160,2.5,120,450,60,1],
+ ['Bhindi','1 katori',['bhindi','okra','lady finger','ladyfinger'],110,2.5,100,300,60,1],
+ ['Palak / saag','1 katori',['palak','spinach','saag','sarson ka saag'],100,4,140,550,70,1],
+ ['Gobhi sabzi','1 katori',['gobhi','gobi','cauliflower','cabbage','patta gobhi'],110,3,110,320,55,1],
+ ['Lauki / tori / tinda','1 katori',['lauki','ghiya','bottle gourd','tori','turai','tinda','parwal','tinda sabzi'],80,1.5,100,250,30,1],
+ ['Baingan','1 katori',['baingan','brinjal','eggplant','bharta','baingan bharta'],120,2,110,300,40,1],
+ ['Beans / carrot sabzi','1 katori',['beans','french beans','carrot','gajar','matar','peas'],100,3,100,280,60,1],
+ ['Boiled egg','1',['egg','eggs','boiled egg','anda'],78,6.3,62,63,86,0],
+ ['Omelette','1 egg',['omelette','omelet','omlette','bhurji','egg bhurji'],120,6.5,150,80,95,1],
+ ['Egg curry','1 katori',['egg curry','anda curry'],220,13,200,250,180,1],
+ ['Chicken curry','1 katori',['chicken','chicken curry','butter chicken','chicken masala'],250,22,220,350,200,1],
+ ['Fish curry','1 katori',['fish','fish curry','machli'],210,20,220,400,230,1],
+ ['Mutton curry','1 katori',['mutton','mutton curry','goat curry'],300,22,230,350,200,1],
+ ['Idli','1',['idli','idlis','idly'],60,2,60,40,40,1],
+ ['Plain dosa','1',['dosa','dosas','plain dosa'],130,3,90,70,60,1],
+ ['Masala dosa','1',['masala dosa'],250,5,250,300,90,1],
+ ['Uttapam','1',['uttapam','uthappam'],200,5,150,150,80,1],
+ ['Vada','1',['vada','medu vada','wada'],140,4,150,140,60,1],
+ ['Upma','1 katori',['upma'],200,5,150,120,80,1],
+ ['Poha','1 katori',['poha','pohe'],180,3.5,120,120,60,1],
+ ['Dhokla','2 pieces',['dhokla'],150,6,300,150,90,0],
+ ['Oats with milk','1 katori',['oats','oatmeal','porridge','daliya','dalia'],210,8,80,300,220,0],
+ ['Cornflakes with milk','1 bowl',['cornflakes','corn flakes','muesli'],230,8,280,350,200,0],
+ ['Bread','1 slice',['bread','toast','bread slice','brown bread'],70,2.5,130,35,30,0],
+ ['Biscuits','2',['biscuit','biscuits','marie','cookie','cookies','rusk','rusks'],60,1,50,15,15,0],
+ ['Sprouts','1 katori',['sprouts','moong sprouts'],90,7,30,250,120,0],
+ ['Salad','1 plate',['salad','cucumber','kheera','onion salad','tomato'],30,1,10,200,30,0],
+ ['Veg soup','1 bowl',['soup','veg soup','tomato soup'],80,2,250,250,40,1],
+ ['Banana','1',['banana','kela','bananas'],105,1.3,1,420,26,0],
+ ['Apple','1',['apple','seb','apples'],95,0.5,2,195,20,0],
+ ['Pear','1',['pear','nashpati'],100,0.6,2,200,20,0],
+ ['Papaya','1 katori',['papaya','papita'],55,0.6,10,260,15,0],
+ ['Guava','1',['guava','amrood'],68,2.5,2,420,40,0],
+ ['Orange','1',['orange','santra','mosambi','sweet lime'],60,1.2,0,240,20,0],
+ ['Grapes','1 katori',['grapes','angoor'],70,0.7,2,190,20,0],
+ ['Watermelon','1 katori',['watermelon','tarbooz'],46,1,2,170,17,0],
+ ['Mango','1 katori',['mango','aam'],100,1.4,2,280,23,0],
+ ['Pomegranate','1 katori',['pomegranate','anar'],72,1.5,3,205,31,0],
+ ['Pineapple','1 katori',['pineapple','ananas'],80,0.9,2,180,13,0],
+ ['Coconut water','1 glass',['coconut water','nariyal pani'],45,1.7,250,600,48,0],
+ ['Almonds','5',['almond','almonds','badam'],35,1.3,0,40,25,0],
+ ['Peanuts','1 handful',['peanut','peanuts','moongphali','groundnut'],170,7.5,5,200,110,0],
+ ['Namkeen','1 katori',['namkeen','bhujia','mixture','chips','chivda'],160,4,350,120,60,0],
+ ['Samosa','1',['samosa','samosas'],260,4,420,200,50,0],
+ ['Pakora','4 pieces',['pakora','pakoras','pakoda','pakodas','bhajji','bhaji'],200,4,300,200,60,0],
+ ['Pav bhaji','1 plate',['pav bhaji'],400,10,900,600,150,0],
+ ['Maggi / instant noodles','1 pack',['maggi','noodles','instant noodles'],310,7,1100,150,90,0],
+ ['Pizza','1 slice',['pizza'],280,12,600,180,200,0],
+ ['Burger','1',['burger'],350,15,700,300,200,0],
+ ['Sandwich','1',['sandwich'],250,9,450,250,150,0],
+ ['Pickle','1 tsp',['pickle','achar','achaar'],10,0,350,20,2,0],
+ ['Papad','1',['papad','papadum','appalam'],40,2.5,250,100,40,0],
+ ['Gulab jamun','1',['gulab jamun','gulabjamun'],150,2,20,50,40,0],
+ ['Jalebi','2',['jalebi','jalebis'],150,1,10,20,15,0],
+ ['Kheer','1 katori',['kheer','payasam','rice pudding'],220,6,80,280,170,0],
+ ['Halwa','1 katori',['halwa','sooji halwa','gajar halwa'],300,4,50,120,70,0],
+ ['Ladoo','1',['ladoo','laddu','laddoo'],180,3,10,80,50,0],
+ ['Sweet / mithai','1 piece',['sweet','mithai','barfi','rasgulla','sandesh'],150,3,30,60,50,0],
+ ['Ice cream','1 scoop',['ice cream','icecream','kulfi'],140,2.5,50,130,70,0],
+];
+const OUTSIDE_RE = /\b(outside|hotel|restaurant|dhaba|street|party|wedding|shaadi|function|takeaway|take away|ordered|swiggy|zomato|canteen|friend'?s|relative'?s|cafe|café)\b/i;
+const NUMW = { a:1, an:1, one:1, two:2, three:3, four:4, half:0.5, quarter:0.25, ek:1, do:2, teen:3, char:4, aadha:0.5, adha:0.5, aadhi:0.5 };
+const nearQty = q => QTY.reduce((b, x) => Math.abs(x - q) < Math.abs(b - q) ? x : b, 1);
+function matchFoods(text){
+  const outside = OUTSIDE_RE.test(text);
+  const parts = text.toLowerCase().replace(/[()]/g, ' ').split(/,|\+|\n|;|\band\b|\bwith\b|\baur\b|&/).map(x => x.trim()).filter(Boolean);
+  const found = [], missed = [];
+  for (const part of parts){
+    let best = null;
+    for (const f of FOODS) for (const a of f[2]){
+      const re = new RegExp('(^|[^a-z])' + a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-z]|$)');
+      if (re.test(part) && (!best || a.length > best.a.length)) best = { f, a };
+    }
+    if (!best){ if (/[a-z]{3}/.test(part)) missed.push(part); continue; }
+    let q = 1;
+    const m = part.match(/(\d+(?:\.\d+)?|\d+\/\d+|½|¼|¾)/);
+    if (m){ const t = m[1]; q = t === '½' ? .5 : t === '¼' ? .25 : t === '¾' ? .75 : t.includes('/') ? (+t.split('/')[0] / +t.split('/')[1]) : +t; }
+    else { const w = part.split(/\s+/).find(x => NUMW[x] != null); if (w) q = NUMW[w]; }
+    const [name, portion, , cal, pro, na, pot, phos, h] = best.f;
+    found.push({ id: uid(), src: 'list', qty: nearQty(q || 1), open: false, name, portion, note: '',
+      base: { cal, pro, na: outside && h ? na * 3 : na, pot, phos } });
+  }
+  return { found, missed, outside };
+}
+
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -536,6 +663,12 @@ function cleanAiItems(res){
   }));
 }
 function errCopy(e){
+  if (aiReason === 'relay') switch (e?.code){
+    case 'rate_limited': return 'The food reader is busy right now. Wait a minute and tap "Try again".';
+    case 'refused': return 'This one could not be read. Try typing what you ate instead.';
+    case 'invalid_json': return 'The answer came back unreadable. Tap "Try again".';
+    default: return 'Could not reach the food reader. Check your internet connection and tap "Try again".';
+  }
   switch (e?.code){
     case 'not_granted': aiState = 'blocked'; return 'Claude is switched off for this page. Use "Turn on" on the main screen, or add the food by hand below.';
     case 'sampling_disabled': aiState = 'disabled'; return 'Claude is not turned on for this Claude account. Add the food by hand below.';
@@ -644,6 +777,7 @@ function aiStatusNote(needsImages){
   if (aiState === 'loading') return '<p class="muted small">Connecting to Claude…</p>';
   if (aiState === 'blocked') return `<div class="row"><p class="muted small" style="flex:1;min-width:0">Claude is switched off for this page.</p>${perms ? '<button class="btn" data-act="perm">Turn on</button>' : ''}</div>`;
   if (aiState === 'disabled') return '<p class="muted small">Claude is not turned on for this Claude account or organisation.</p>';
+  if (aiState === 'absent' && aiReason === 'no-runtime') return '';
   if (aiState === 'absent') return `<p class="muted small">Claude can't run in this view. ${browserHint} <span style="opacity:.6">(${esc(aiReason || 'n/a')})</span></p>`;
   if (needsImages && !canImages) return `<p class="muted small">Photos and files can't be read in this view. ${browserHint}</p>`;
   return '';
@@ -1086,12 +1220,17 @@ function renderReportSheet(){
     ${d.err ? `<div class="alert warn" role="alert"><span>${esc(d.err)}</span>${d.imgs.length && aiReady() && !d.busy ? '<div class="row" style="margin-top:6px"><button class="btn" data-act="rRetry">Try again</button></div>' : ''}</div>` : ''}
     ${r ? `
       <div class="field"><label for="r-date">Report date</label><input id="r-date" type="date" data-rf="date" value="${r.date}" max="${todayKey()}"></div>
-      <div class="card" style="padding:4px 14px">${LABS.filter(L => r.values[L.k]).map(L => `<div class="lab"><label for="rv-${L.k}">${L.label} <span class="u">${L.unit}</span></label><input id="rv-${L.k}" type="number" inputmode="decimal" step="any" min="0" data-rv="${L.k}" value="${r.values[L.k].value}" style="width:96px;min-height:40px;text-align:right"><span></span></div>`).join('')}</div>
+      <div class="card" style="padding:4px 14px">${LABS.filter(L => d.manual || r.values[L.k]).map(L => `<div class="lab"><label for="rv-${L.k}">${L.label} <span class="u">${L.unit}</span></label><input id="rv-${L.k}" type="number" inputmode="decimal" step="any" min="0" data-rv="${L.k}" value="${r.values[L.k]?.value ?? ''}" placeholder="–" style="width:96px;min-height:40px;text-align:right"><span></span></div>`).join('')}</div>
       <div class="sheetfoot"><button class="btn primary eat-go" data-act="rSave">Save report</button></div>` : '<div class="sheetfoot"></div>'}
   `;
 }
 function saveReport(){
-  const r = rdraft?.data; if (!r) return;
+  let r = rdraft?.data; if (!r) return;
+  if (rdraft.manual){
+    const prev = sortedReports().pop();
+    r = cleanReport({ ...r, age: prev?.age, sex: prev?.sex });
+    if (!r){ toast('Type at least one result first'); return; }
+  }
   const i = S.reports.findIndex(x => x.date === r.date && JSON.stringify(x.values) === JSON.stringify(r.values));
   const before = sortedReports().filter(x => x.date < r.date).pop();
   if (i < 0) S.reports.push(r);
@@ -1131,11 +1270,12 @@ function renderReports(){
   const upIco = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>';
   const upload = `<section class="card stack eat">
     <div class="eat-q">Add a lab report</div>
-    <div class="upbtns">
+    ${aiReason === 'no-runtime' ? '' : `<div class="upbtns">
       <label class="upbtn solid" for="${dis ? '' : 'repCam'}" ${dis}>${camIco}Take photo</label>
       <label class="upbtn" for="${dis ? '' : 'repIn'}" ${dis}>${upIco}Upload a PDF</label>
-    </div>
+    </div>`}
     ${aiStatusNote(true)}
+    <button class="btn ${aiReason === 'no-runtime' ? 'primary eat-go' : ''}" data-act="rManual">Type the numbers</button>
   </section>`;
   if (!latest) return `<h1>Reports</h1>${upload}<p class="muted">Your results, kidney stage and tips will appear here.</p>`;
 
@@ -1250,7 +1390,15 @@ async function analyze(){
     d.confidence = String(res?.confidence || '');
     if (!items.length) d.err = d.photoBlob ? 'No food was found in this photo. Try a clearer photo from above, or type what you ate.' : 'Could not work out any food from that. Try naming each item and how much.';
   } catch(e){
-    if (e?.code !== 'cancelled') d.err = errCopy(e);
+    if (e?.code !== 'cancelled'){
+      const backup = note && !d.items.length ? matchFoods(note) : null;
+      if (backup?.found.length){
+        d.items.push(...backup.found);
+        for (const mname of backup.missed){ const it = blankItem(); it.name = mname.slice(0, 80); it.note = 'Not in the food list. Add numbers if you know them.'; d.items.push(it); }
+        d.confidence = 'low';
+        d.tip = 'The food reader could not be reached, so these numbers come from the built-in food list.';
+      } else d.err = errCopy(e);
+    }
   } finally {
     d.busy = false;
     if (draft === d) renderSheet();
@@ -1291,6 +1439,7 @@ document.addEventListener('click', async e => {
     case 'nextDay': if (viewDate < todayKey()){ viewDate = addDays(viewDate, 1); render(); } break;
     case 'goToday': viewDate = todayKey(); render(); break;
     case 'describe': openDraft(); setTimeout(() => $('#noteIn')?.focus(), 50); break;
+    case 'rManual': rdraft = { imgs: [], urls: [], busy: false, err: '', manual: true, step: '', data: { id: uid(), date: todayKey(), lab: '', age: null, sex: null, values: {}, summary: '', tips: [] } }; openReportSheet(); break;
     case 'manual': openDraft(); draft.items.push(blankItem()); renderSheet(); break;
     case 'again': { const r = recentCache[i]; if (r){ openDraft(); draft.items.push({ ...cleanStoredItem(r), id: uid(), src: 'recent', open: false }); renderSheet(); } break; }
     case 'rmMeal': if (arm('m' + b.dataset.id, b, 'Tap again to remove')){ S.meals = S.meals.filter(m => m.id !== b.dataset.id); persist(); render(); toast('Meal removed'); } break;
@@ -1328,7 +1477,7 @@ document.addEventListener('input', e => {
   if (t.id === 'eatIn'){ mainNote = t.value; return; }
   if (t.dataset.bp){ bpForm[t.dataset.bp] = t.value; return; }
   if (rdraft?.data && t.dataset.rf === 'date'){ if (/^\d{4}-\d\d-\d\d$/.test(t.value)) rdraft.data.date = t.value; return; }
-  if (rdraft?.data && t.dataset.rv){ const v = Number(t.value); const x = rdraft.data.values[t.dataset.rv]; if (x && Number.isFinite(v) && v > 0){ x.value = v; x.flag = ''; } return; }
+  if (rdraft?.data && t.dataset.rv){ const v = Number(t.value), k = t.dataset.rv; if (Number.isFinite(v) && v > 0) rdraft.data.values[k] = { value: v, flag: '' }; else if (rdraft.manual) delete rdraft.data.values[k]; return; }
   if (draft && t.dataset.f && t.closest('#sheetPanel')){
     const it = draft.items[Number(t.dataset.i)]; if (!it) return;
     if (t.dataset.f === 'name') it.name = t.value.slice(0, 80);
@@ -1350,7 +1499,15 @@ document.addEventListener('submit', e => {
     if (!text){ toast('Type what you ate first'); $('#eatIn')?.focus(); return; }
     mainNote = '';
     if (aiReady()){ openDraft({ note: text }); analyze(); }
-    else { openDraft({ note: text }); const it = blankItem(); it.name = text.slice(0, 80); draft.items.push(it); renderSheet(); }
+    else {
+      openDraft({ note: text });
+      const { found, missed, outside } = matchFoods(text);
+      draft.items.push(...found);
+      for (const mname of missed){ const it = blankItem(); it.name = mname.slice(0, 80); it.note = 'Not in the food list. Add numbers if you know them.'; draft.items.push(it); }
+      if (!found.length && !missed.length){ const it = blankItem(); it.name = text.slice(0, 80); draft.items.push(it); }
+      if (found.length) draft.tip = outside ? 'Outside food counted with normal restaurant salt.' : '';
+      renderSheet();
+    }
     render();
     return;
   }
@@ -1402,11 +1559,41 @@ $('#restoreIn').addEventListener('change', async e => {
   } catch(err){ toast('That file is not a backup from this app.'); }
 });
 
+/* ---------- AI relay for the home-screen version (Gemini via our server) ---------- */
+function blobToB64(b){ return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(new Error('read')); r.readAsDataURL(b); }); }
+function relaySample(url){
+  const call = async (prompt, opts = {}) => {
+    try {
+      const images = await Promise.all((opts.images || []).map(async b => ({ mime: /^image\/(png|webp)$/.test(b.type) ? b.type : 'image/jpeg', data: await blobToB64(b) })));
+      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, images }), signal: opts.signal });
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 429) throw { code: 'rate_limited' };
+      if (j.error === 'refused') throw { code: 'refused' };
+      if (!r.ok || typeof j.text !== 'string') throw { code: 'unavailable' };
+      return j.text;
+    } catch(e){
+      if (e?.name === 'AbortError' || opts.signal?.aborted) throw { code: 'cancelled' };
+      throw e?.code ? e : { code: 'unavailable' };
+    }
+  };
+  const f = async (p, o) => ({ text: await call(p, o), truncated: false });
+  f.json = async (p, o) => {
+    const t = await call(p, o);
+    try { return JSON.parse(t.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch(e){ throw { code: 'invalid_json' }; }
+  };
+  f.limits = async () => ({ images: { maxCount: 8 } });
+  return f;
+}
+
 /* ---------- boot ---------- */
 render();
 (async () => {
   const c = window.claude;
-  if (!c?.use){ aiState = 'absent'; aiReason = 'no-runtime'; render(); return; }
+  if (!c?.use){
+    if (window.PLATE_AI_URL){ sample = relaySample(window.PLATE_AI_URL); canImages = true; maxImgs = 8; aiState = 'ready'; aiReason = 'relay'; }
+    else { aiState = 'absent'; aiReason = 'no-runtime'; }
+    render(); return;
+  }
   const [s, dl, pm] = await Promise.all([ c.use('sample').catch(() => null), c.use('downloads').catch(() => null), c.use('permissions').catch(() => null) ]);
   downloads = dl; perms = pm;
   if (s){
@@ -1421,5 +1608,9 @@ render();
 })();
 </script>
 
+<script>
+if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+</script>
 </body>
 </html>
