@@ -363,6 +363,9 @@ select.onb-big{padding-left:44px!important;text-align-last:center}
 .bprog{display:block;width:80%;height:5px;border-radius:99px;background:color-mix(in srgb,var(--ink) 8%,transparent);overflow:hidden;margin-top:3px}
 .bprog i{display:block;height:100%;background:var(--accent);border-radius:99px}
 .rdate{width:auto!important;min-height:38px!important;padding:6px 10px!important;font-size:.9rem}
+.orow{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr);gap:6px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.orow input{min-height:40px!important;padding:6px 10px!important}
+.orow .rmbtn{align-self:center}
 </style>
 
 <div id="app">
@@ -430,8 +433,9 @@ const LABS = [
   { k:'phosphorus',  label:'Phosphorus',    unit:'mg/dL',  lo:2.5, hi:4.5 },
   { k:'calcium',     label:'Calcium',       unit:'mg/dL',  lo:8.5, hi:10.5 },
   { k:'hemoglobin',  label:'Haemoglobin',   unit:'g/dL',   lo:12,  hi:17 },
-  { k:'uacr',        label:'Urine albumin', unit:'mg/g',   lo:null,hi:30 },
-  { k:'hba1c',       label:'HbA1c',         unit:'%',      lo:null,hi:6.5 },
+  { k:'uacr',        label:'Albumin/creatinine ratio', unit:'mg/g', lo:null,hi:30 },
+  { k:'ualb',        label:'Urine albumin', unit:'mg/L',   lo:null,hi:20 },
+  { k:'hba1c',       label:'HbA1c',         unit:'%',      lo:null,hi:6.5, other:true },
   { k:'uric_acid',   label:'Uric acid',     unit:'mg/dL',  lo:3.5, hi:7.2 },
   { k:'bicarbonate', label:'Bicarbonate',   unit:'mmol/L', lo:22,  hi:29 },
   { k:'albumin',     label:'Albumin',       unit:'g/dL',   lo:3.5, hi:5.0 },
@@ -594,14 +598,33 @@ function cleanBP(r){
   return { id: String(r.id || uid()), date: /^\d{4}-\d\d-\d\d$/.test(r.date) ? r.date : todayKey(), time: String(r.time || '08:00').slice(0,5),
     slot: SLOTS.includes(r.slot) ? r.slot : 'Morning', sys: Math.round(s), dia: Math.round(d), pulse: p >= 30 && p <= 220 ? Math.round(p) : null };
 }
+// Tips must be specific actions, never "see your doctor"-style advice.
+const GENERIC_TIP = /\b(doctor|physician|nephrologist|consult|check-?ups?|healthcare|health care|medical advice|monitor(ing)? (regularly|closely)|stay (healthy|hydrated)|follow (your|a) (diet|plan))\b/i;
+const otherKey = n => 'o:' + String(n).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const LAB_NAMES = new Set(LABS.flatMap(L => [L.k, L.label]).concat(['blood urea','bun','serum creatinine','s creatinine','hemoglobin','haemoglobin','hb','urea','egfr','uacr','microalbumin','urine microalbumin','albumin creatinine ratio','acr','serum albumin','serum potassium','serum sodium','serum calcium','serum phosphorus','serum uric acid','uric acid','hba1c','glycated haemoglobin','glycated hemoglobin']).map(x => otherKey(x).slice(2)));
+function cleanOthers(list){
+  if (!Array.isArray(list)) return [];
+  const out = [], seen = new Set(), n = v => v === '' || v == null || !Number.isFinite(Number(v)) ? null : Number(v);
+  for (const x of list.slice(0, 60)){
+    const name = String(x?.n ?? x?.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 60), v = n(x?.v ?? x?.value);
+    if (!name || v == null || v < 0) continue;
+    const k = otherKey(name); if (seen.has(k) || LAB_NAMES.has(k.slice(2))) continue; seen.add(k);
+    const lo = n(x?.lo ?? x?.ref_low), hi = n(x?.hi ?? x?.ref_high);
+    let f = ['high','low','normal'].includes(x?.f ?? x?.flag) ? (x.f ?? x.flag) : '';
+    if (!f) f = hi != null && v > hi ? 'high' : lo != null && v < lo ? 'low' : (hi != null || lo != null) ? 'normal' : '';
+    out.push({ k, n: name, v: Math.round(v * 1000) / 1000, u: String(x?.u ?? x?.unit ?? '').trim().slice(0, 20), lo, hi, f, g: (x?.g ?? x?.group) === 'kidney' ? 'kidney' : 'other' });
+  }
+  return out;
+}
 function cleanReport(r){
   if (!r || typeof r !== 'object') return null;
   const values = {};
   for (const L of LABS){ const x = r.values?.[L.k]; const v = Number(x?.value); if (Number.isFinite(v) && v > 0) values[L.k] = { value: Math.round(v*100)/100, flag: ['high','low','normal'].includes(x?.flag) ? x.flag : '' }; }
-  if (!Object.keys(values).length) return null;
-  return { id: String(r.id || uid()), date: /^\d{4}-\d\d-\d\d$/.test(r.date) ? r.date : todayKey(), lab: String(r.lab || '').slice(0,80),
+  const others = cleanOthers(r.others);
+  if (!Object.keys(values).length && !others.length) return null;
+  return { id: String(r.id || uid()), others, date: /^\d{4}-\d\d-\d\d$/.test(r.date) ? r.date : todayKey(), lab: String(r.lab || '').slice(0,80),
     age: num(r.age) && r.age < 120 ? Math.round(r.age) : null, sex: ['male','female'].includes(r.sex) ? r.sex : null,
-    values, summary: String(r.summary || '').slice(0,300), tips: Array.isArray(r.tips) ? r.tips.filter(t => typeof t === 'string').slice(0,6).map(t => t.slice(0,200)) : [] };
+    values, summary: String(r.summary || '').slice(0,300), tips: Array.isArray(r.tips) ? r.tips.filter(t => typeof t === 'string' && !GENERIC_TIP.test(t)).slice(0,6).map(t => t.slice(0,200)) : [] };
 }
 function normalize(d){
   if (!d || typeof d !== 'object') return fresh();
@@ -1543,24 +1566,31 @@ async function onReportFiles(files){
   if (!rdraft.imgs.length){ rdraft.busy = false; rdraft.err = 'No pages found in that file.'; renderReportSheet(); return; }
   readReport();
 }
+const OTHERS_PROMPT = [
+  'others: a list of OTHER tests on the report that are not in values. Include every test outside its printed reference range, and these even when normal because they are worth tracking: PTH, vitamin D, vitamin B12, ferritin, serum iron, transferrin saturation, cystatin C, urine protein, total cholesterol, LDL, HDL, triglycerides, fasting glucose, TSH, ALT, AST.',
+  'Each item: {"name":"Vitamin D (25-OH)","value":18,"unit":"ng/mL","ref_low":30,"ref_high":100,"flag":"low","group":"other"}. Numbers only (skip results like Nil or Positive). ref_low/ref_high from the printed range, null if none. group is "kidney" for tests that matter for kidney disease (PTH, vitamin D, cystatin C, urine protein, urine pus cells or RBC, ferritin, iron, transferrin saturation, chloride, magnesium), otherwise "other".'
+].join('\n');
+const TIPS_RULE = () => 'tips: 3 to 5 sharp, specific actions (under 20 words each). Each tip names ONE result from this report with its value, then gives a concrete food swap, portion or daily habit for ' + homeFood() + '. Example: "Potassium 5.4 is high: swap banana and coconut water for apple or pear." Kidney results first, then other out-of-range results. NEVER write generic advice: no "consult/talk to/see your doctor", no "regular check-ups" or "monitor", no "stay healthy/hydrated", no "follow your diet". Never mention medicines or doses. If everything is in range, give tips that keep the best results there.';
 function extractPrompt(from, to, total){
   return [
     `You are reading pages ${from} to ${to} of a ${total}-page medical lab report (attached as images). Other pages are read separately, so only report what is on THESE pages.`,
     'Extract these values if present, converted to these units:',
-    'egfr (mL/min/1.73m2, only if printed), creatinine (mg/dL; if µmol/L divide by 88.4), urea (mg/dL; if only BUN is given multiply by 2.14), potassium (mmol/L), sodium (mmol/L), phosphorus (mg/dL), calcium (mg/dL), hemoglobin (g/dL), uacr (urine albumin/creatinine ratio, mg/g; if mg/mmol multiply by 8.84), hba1c (%), uric_acid (mg/dL), bicarbonate (mmol/L), albumin (serum, g/dL).',
+    'egfr (mL/min/1.73m2, only if printed), creatinine (mg/dL; if µmol/L divide by 88.4), urea (mg/dL; if only BUN is given multiply by 2.14), potassium (mmol/L), sodium (mmol/L), phosphorus (mg/dL), calcium (mg/dL), hemoglobin (g/dL), uacr (urine albumin/creatinine RATIO only, mg/g; if mg/mmol multiply by 8.84), ualb (urine albumin or microalbumin CONCENTRATION, mg/L, not the ratio; if mg/dL multiply by 10), hba1c (%), uric_acid (mg/dL), bicarbonate (mmol/L), albumin (serum, g/dL).',
     'For each value give flag "high", "low" or "normal" using the reference range printed on the report (or a standard adult range if none).',
+    OTHERS_PROMPT,
     'Reply with only JSON in this shape (leave out values not on these pages):',
-    '{"report_date":"2026-11-20","lab":"Lab name","age":62,"sex":"male","values":{"creatinine":{"value":2.1,"flag":"high"}}}',
+    '{"report_date":"2026-11-20","lab":"Lab name","age":62,"sex":"male","values":{"creatinine":{"value":2.1,"flag":"high"}},"others":[]}',
     'report_date is the sample/report date as YYYY-MM-DD, or "" if not on these pages. age and sex only if printed, else null.'
   ].join('\n');
 }
-function tipsPrompt(values){
+function tipsPrompt(values, others){
   const prev = sortedReports().slice(-3).map(r => ({ date: r.date, values: Object.fromEntries(Object.entries(r.values).map(([k,x]) => [k, x.value])) }));
   return [
     'A ' + whoText().slice(2) + ' got these new lab results: ' + JSON.stringify(Object.fromEntries(Object.entries(values).map(([k,x]) => [k, x.value]))) + '.',
+    others?.length ? 'Other results on the report: ' + JSON.stringify(others.map(o => ({ name: o.n, value: o.v, unit: o.u, flag: o.f }))) : '',
     prev.length ? 'His earlier results, oldest first: ' + JSON.stringify(prev) : '',
     'Reply with only JSON: {"summary":"One short plain-language sentence on how things look, mentioning any change from earlier results.","tips":["Tip 1","Tip 2","Tip 3"]}',
-    'tips: 3 to 5 short, kind, practical food and lifestyle tips (under 18 words each) that follow from these results and any changes, for ' + homeFood() + '. Never mention medicines or doses.'
+    TIPS_RULE()
   ].filter(Boolean).join('\n');
 }
 function reportPrompt(){
@@ -1569,13 +1599,14 @@ function reportPrompt(){
     'You are reading a medical lab report (the attached images are its pages) for ' + whoText() + '.',
     prev.length ? 'His earlier saved results, oldest first: ' + JSON.stringify(prev) : '',
     'Extract these values if present, converted to these units:',
-    'egfr (mL/min/1.73m2, only if printed), creatinine (mg/dL; if µmol/L divide by 88.4), urea (mg/dL; if only BUN is given multiply by 2.14), potassium (mmol/L), sodium (mmol/L), phosphorus (mg/dL), calcium (mg/dL), hemoglobin (g/dL), uacr (urine albumin/creatinine ratio, mg/g; if mg/mmol multiply by 8.84), hba1c (%), uric_acid (mg/dL), bicarbonate (mmol/L), albumin (serum, g/dL).',
+    'egfr (mL/min/1.73m2, only if printed), creatinine (mg/dL; if µmol/L divide by 88.4), urea (mg/dL; if only BUN is given multiply by 2.14), potassium (mmol/L), sodium (mmol/L), phosphorus (mg/dL), calcium (mg/dL), hemoglobin (g/dL), uacr (urine albumin/creatinine RATIO only, mg/g; if mg/mmol multiply by 8.84), ualb (urine albumin or microalbumin CONCENTRATION, mg/L, not the ratio; if mg/dL multiply by 10), hba1c (%), uric_acid (mg/dL), bicarbonate (mmol/L), albumin (serum, g/dL).',
     'For each value give flag "high", "low" or "normal" using the reference range printed on the report (or a standard adult range if none).',
+    OTHERS_PROMPT,
     'Reply with only JSON in this shape:',
-    '{"report_date":"2026-11-20","lab":"Lab name","age":62,"sex":"male","values":{"creatinine":{"value":2.1,"flag":"high"},"potassium":{"value":5.3,"flag":"high"}},"summary":"One short plain-language sentence on how things look, mentioning any change from earlier results.","tips":["Tip 1","Tip 2","Tip 3"]}',
+    '{"report_date":"2026-11-20","lab":"Lab name","age":62,"sex":"male","values":{"creatinine":{"value":2.1,"flag":"high"},"potassium":{"value":5.3,"flag":"high"}},"others":[{"name":"Vitamin D (25-OH)","value":18,"unit":"ng/mL","ref_low":30,"ref_high":100,"flag":"low","group":"other"}],"summary":"One short plain-language sentence on how things look, mentioning any change from earlier results.","tips":["Tip 1","Tip 2","Tip 3"]}',
     'report_date is the sample/report date as YYYY-MM-DD, or "" if not shown. age and sex only if printed, else null.',
-    'tips: 3 to 5 short, kind, practical food and lifestyle tips (under 18 words each) that follow from THESE results and any changes, for ' + homeFood() + '. Examples: which foods to cut back on if potassium or phosphorus is high, iron-rich options if haemoglobin is low. Never mention medicines or doses.',
-    'If the images are not a lab report, reply {"values":{},"summary":"This does not look like a lab report.","tips":[]}'
+    TIPS_RULE(),
+    'If the images are not a lab report, reply {"values":{},"others":[],"summary":"This does not look like a lab report.","tips":[]}'
   ].filter(Boolean).join('\n');
 }
 async function readReport(){
@@ -1587,12 +1618,12 @@ async function readReport(){
     if (total <= maxImgs){
       // short report: one call does values, summary and tips
       const res = await sample.json(reportPrompt(), { images: d.imgs, signal: sig });
-      const r = cleanReport({ date: res?.report_date, lab: res?.lab, age: res?.age, sex: res?.sex, values: res?.values, summary: res?.summary, tips: res?.tips });
+      const r = cleanReport({ date: res?.report_date, lab: res?.lab, age: res?.age, sex: res?.sex, values: res?.values, others: res?.others, summary: res?.summary, tips: res?.tips });
       if (!r) d.err = typeof res?.summary === 'string' && res.summary ? res.summary : 'No test results were found. Try a clearer photo.';
       else { if (!/^\d{4}-\d\d-\d\d$/.test(res?.report_date || '')) r.date = todayKey(); d.data = r; }
     } else {
       // long report: read pages in batches, merge, then one text call for summary + tips
-      const merged = { date: '', lab: '', age: null, sex: null, values: {} };
+      const merged = { date: '', lab: '', age: null, sex: null, values: {}, others: [] };
       for (let i = 0; i < total; i += maxImgs){
         const to = Math.min(total, i + maxImgs);
         d.step = `Reading pages ${i+1}–${to} of ${total}…`; if (rdraft === d) renderReportSheet();
@@ -1602,13 +1633,14 @@ async function readReport(){
         if (!merged.age && num(res?.age)) merged.age = res.age;
         if (!merged.sex && ['male','female'].includes(res?.sex)) merged.sex = res.sex;
         if (res?.values && typeof res.values === 'object') for (const [k, x] of Object.entries(res.values)) if (!merged.values[k] && LBY[k] && Number(x?.value) > 0) merged.values[k] = x;
+        if (Array.isArray(res?.others)) merged.others.push(...res.others);
       }
       const r = cleanReport(merged);
       if (!r) d.err = 'No test results were found. Try clearer photos.';
       else {
         if (!merged.date) r.date = todayKey();
         d.step = 'Writing your tips…'; if (rdraft === d) renderReportSheet();
-        try { const t = await sample.json(tipsPrompt(r.values), { signal: sig }); const c = cleanReport({ ...r, summary: t?.summary, tips: t?.tips }); if (c) Object.assign(r, { summary: c.summary, tips: c.tips }); }
+        try { const t = await sample.json(tipsPrompt(r.values, r.others), { signal: sig }); const c = cleanReport({ ...r, summary: t?.summary, tips: t?.tips }); if (c) Object.assign(r, { summary: c.summary, tips: c.tips }); }
         catch(e){ if (e?.code === 'cancelled') throw e; }
         d.data = r;
       }
@@ -1635,19 +1667,33 @@ function renderReportSheet(){
     ${r ? `
       <div class="field"><label for="r-date">Report date</label><input id="r-date" type="date" data-rf="date" value="${r.date}" max="${todayKey()}"></div>
       <div class="card" style="padding:4px 14px">${LABS.filter(L => d.manual || r.values[L.k]).map(L => `<div class="lab"><label for="rv-${L.k}">${L.label} <span class="u">${L.unit}</span></label><input id="rv-${L.k}" type="number" inputmode="decimal" step="any" min="0" data-rv="${L.k}" value="${r.values[L.k]?.value ?? ''}" placeholder="–" style="width:96px;min-height:40px;text-align:right"><span></span></div>`).join('')}</div>
+      <div class="card stack" style="padding:12px 14px;gap:10px"><h3>Other tests</h3>
+        ${(r.others || []).map((o, i) => `<div class="orow">
+          <input type="text" data-ro="${i}" data-of="n" value="${esc(o.n)}" placeholder="Test name" aria-label="Test name">
+          <input type="number" inputmode="decimal" step="any" data-ro="${i}" data-of="v" value="${esc(o.v ?? '')}" placeholder="Value" aria-label="Value">
+          <input type="text" data-ro="${i}" data-of="u" value="${esc(o.u ?? '')}" placeholder="Unit" aria-label="Unit">
+          <input type="number" inputmode="decimal" step="any" data-ro="${i}" data-of="lo" value="${esc(o.lo ?? '')}" placeholder="Range low" aria-label="Range low">
+          <input type="number" inputmode="decimal" step="any" data-ro="${i}" data-of="hi" value="${esc(o.hi ?? '')}" placeholder="Range high" aria-label="Range high">
+          <button class="rmbtn" data-act="rRmOther" data-i="${i}" aria-label="Remove this test">Remove</button></div>`).join('')}
+        <div><button class="btn" data-act="rAddOther">+ Add another test</button></div>
+      </div>
       <div class="sheetfoot"><button class="btn primary eat-go" data-act="rSave">Save report</button></div>` : '<div class="sheetfoot"></div>'}
   `;
 }
 function saveReport(){
   let r = rdraft?.data; if (!r) return;
-  if (rdraft.manual){
-    const prev = sortedReports().pop();
-    r = cleanReport({ ...r, age: prev?.age, sex: prev?.sex });
-    if (!r){ toast('Type at least one result first'); return; }
-  }
-  const i = S.reports.findIndex(x => x.date === r.date && JSON.stringify(x.values) === JSON.stringify(r.values));
+  const last = sortedReports().pop();
+  r = cleanReport({ ...r, age: r.age ?? last?.age, sex: r.sex ?? last?.sex });
+  if (!r){ toast('Type at least one result first'); return; }
   const before = sortedReports().filter(x => x.date < r.date).pop();
-  if (i < 0) S.reports.push(r);
+  // Same date as a saved report: merge into it (new values win), so re-uploads and split reports don't duplicate.
+  const same = S.reports.find(x => x.date === r.date);
+  if (same){
+    const ok = new Map((same.others || []).map(o => [o.k, o])); for (const o of r.others) ok.set(o.k, o);
+    Object.assign(same, { values: { ...same.values, ...r.values }, others: [...ok.values()], lab: r.lab || same.lab, age: r.age ?? same.age, sex: r.sex ?? same.sex,
+      summary: r.summary || same.summary, tips: r.tips.length ? r.tips : same.tips });
+    r = same;
+  } else S.reports.push(r);
   persist(); closeReport(); tab = 'reports'; render();
   if (badgeWin()) return;
   const e1 = egfrOf(r), e0 = before ? egfrOf(before) : null;
@@ -1655,7 +1701,29 @@ function saveReport(){
   else if (e1 && e0 && e1.v === e0.v) celebrate('Holding steady', 'Your eGFR has not dropped since the last report.', false);
   else toast('Report saved');
 }
-const labPts = k => sortedReports().map(r => ({ d: r.date, v: k === 'egfr' ? egfrOf(r)?.v : r.values[k]?.value, f: r.values[k]?.flag })).filter(p => p.v != null);
+const isOther = k => k.startsWith('o:');
+const otherIn = (r, k) => (r.others || []).find(o => o.k === k);
+function metaOf(k){
+  if (!isOther(k)) return LBY[k];
+  const o = [...sortedReports()].reverse().map(r => otherIn(r, k)).find(Boolean) || { n: k.slice(2), u: '' };
+  return { k, label: o.n, unit: o.u, lo: o.lo ?? null, hi: o.hi ?? null, other: o.g !== 'kidney' };
+}
+const labPts = k => sortedReports().map(r => { if (isOther(k)){ const o = otherIn(r, k); return o ? { d: r.date, v: o.v, f: o.f } : { v: null }; }
+  return { d: r.date, v: k === 'egfr' ? egfrOf(r)?.v : r.values[k]?.value, f: r.values[k]?.flag }; }).filter(p => p.v != null);
+const rangeText = L => L.lo != null && L.hi != null ? `${fmtLab(L.lo)}–${fmtLab(L.hi)}` : L.hi != null ? `under ${fmtLab(L.hi)}` : L.lo != null ? `over ${fmtLab(L.lo)}` : '';
+// Every result on a report as rows, kidney first, out-of-range first within each group.
+function reportRows(r, prev){
+  const rows = [];
+  for (const L of LABS){ const x = r.values[L.k]; if (!x) continue;
+    rows.push({ k: L.k, label: L.label, unit: L.unit, v: x.value, f: flagOf(L, x.value, x.flag), range: rangeText(L), g: L.other ? 'other' : 'kidney', pv: prev?.values[L.k]?.value }); }
+  for (const o of r.others || []) rows.push({ k: o.k, label: o.n, unit: o.u, v: o.v, f: o.f || 'normal', range: rangeText(o), g: o.g, pv: prev ? otherIn(prev, o.k)?.v : null });
+  const bad = x => x.f === 'high' || x.f === 'low' ? 0 : 1;
+  return { kidney: rows.filter(x => x.g === 'kidney').sort((a, b) => bad(a) - bad(b)), other: rows.filter(x => x.g !== 'kidney').sort((a, b) => bad(a) - bad(b)) };
+}
+function resultRow(x){
+  const diff = x.pv != null ? x.v - x.pv : null, off = x.f === 'high' || x.f === 'low';
+  return `<div class="lab"><span>${esc(x.label)} <span class="u">${esc(x.unit)}</span>${x.range ? `<br><span class="u">Range ${esc(x.range)}</span>` : ''}</span><span class="v ${off ? x.f : ''}">${fmtLab(x.v)}${off ? ` <span class="small">${x.f}</span>` : ''}</span><span class="d">${diff == null || Math.abs(diff) < 0.005 ? '' : (diff > 0 ? '↑ ' : '↓ ') + fmtLab(Math.abs(diff))}</span></div>`;
+}
 function niceTicks(lo, hi){
   const raw = (hi - lo) / 3, p = Math.pow(10, Math.floor(Math.log10(raw || 1)));
   const step = [1, 2, 2.5, 5, 10].map(m => m * p).find(x => x >= raw) || raw;
@@ -1664,7 +1732,7 @@ function niceTicks(lo, hi){
   return t;
 }
 function labChart(k){
-  const L = LBY[k], pts = labPts(k);
+  const L = metaOf(k), pts = labPts(k);
   if (pts.length < 2) return `<p class="muted small">Add another report with ${esc(L.label)} to see how it changes.</p>`;
   const W = 360, H = 190, x0 = 44, x1 = 336, y0 = 14, y1 = 150;
   let lo = Math.min(...pts.map(p => p.v)), hi = Math.max(...pts.map(p => p.v));
@@ -1685,7 +1753,7 @@ function labChart(k){
   s += `<path d="${path}" fill="none" stroke="var(--plum)" stroke-width="2.4" stroke-linejoin="round"/>`;
   let lastLab = -99, lastText = '';
   pts.forEach((p, i) => {
-    s += `<circle cx="${x(i).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="4.5" fill="var(--surface)" stroke="var(--plum)" stroke-width="2"><title>${esc(fmtDate(p.d, { day:'numeric', month:'short', year:'numeric' }))}: ${fmtLab(p.v)} ${L.unit}</title></circle>`;
+    s += `<circle cx="${x(i).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="4.5" fill="var(--surface)" stroke="var(--plum)" stroke-width="2"><title>${esc(fmtDate(p.d, { day:'numeric', month:'short', year:'numeric' }))}: ${fmtLab(p.v)} ${esc(L.unit)}</title></circle>`;
     const n = pts.length - 1;
     const lt = fmtDate(p.d, { month:'short', year:'2-digit' });
     if ((i === 0 || i === n || (x(i) - lastLab > 46 && x(n) - x(i) > 46)) && lt !== lastText && (i === 0 || x(i) - lastLab > 30)){ lastText = lt;
@@ -1694,7 +1762,7 @@ function labChart(k){
   const last = pts[pts.length - 1];
   s += `<text x="${x(pts.length - 1)}" y="${y(last.v) - 10}" text-anchor="end" style="fill:var(--ink);font-weight:700">${fmtLab(last.v)}</text></svg>`;
   const rows = [...pts].reverse().map((p, j, a) => { const prevV = a[j + 1]?.v, f = flagOf(L, p.v, p.f);
-    return `<li><span class="small">${esc(fmtDate(p.d, { day:'numeric', month:'short', year:'numeric' }))}</span><span class="row" style="gap:8px"><b class="num ${f !== 'normal' ? 'lab-off' : ''}">${fmtLab(p.v)} <span class="muted small" style="font-weight:500">${L.unit}</span></b>${prevV != null && Math.abs(p.v - prevV) >= .005 ? `<span class="muted small num">${p.v > prevV ? '↑' : '↓'} ${fmtLab(Math.abs(p.v - prevV))}</span>` : ''}</span></li>`; }).join('');
+    return `<li><span class="small">${esc(fmtDate(p.d, { day:'numeric', month:'short', year:'numeric' }))}</span><span class="row" style="gap:8px"><b class="num ${f !== 'normal' ? 'lab-off' : ''}">${fmtLab(p.v)} <span class="muted small" style="font-weight:500">${esc(L.unit)}</span></b>${prevV != null && Math.abs(p.v - prevV) >= .005 ? `<span class="muted small num">${p.v > prevV ? '↑' : '↓'} ${fmtLab(Math.abs(p.v - prevV))}</span>` : ''}</span></li>`; }).join('');
   return s + `<ul class="wlist">${rows}</ul>`;
 }
 function renderReports(){
@@ -1725,17 +1793,19 @@ function renderReports(){
     ${latest.summary ? `<div style="margin-top:6px">${esc(latest.summary)}</div>` : ''}
   </section>`;
   const tips = latest.tips.length ? `<section class="card stack"><h2>Tips from this report</h2><ul class="tips">${latest.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul></section>` : '';
-  const results = `<section class="card"><h2 style="margin-bottom:4px">Results</h2>${LABS.filter(L => latest.values[L.k]).map(L => {
-    const x = latest.values[L.k], f = flagOf(L, x.value, x.flag), pv = prev?.values[L.k]?.value;
-    const diff = pv != null ? x.value - pv : null;
-    return `<div class="lab"><span>${L.label} <span class="u">${L.unit}</span></span><span class="v ${f}">${fmtLab(x.value)}${f !== 'normal' ? ` <span class="small">${f}</span>` : ''}</span><span class="d">${diff == null || Math.abs(diff) < 0.005 ? '' : (diff > 0 ? '↑ ' : '↓ ') + fmtLab(Math.abs(diff))}</span></div>`;
-  }).join('')}</section>`;
+  const rr = reportRows(latest, prev);
+  const results = `${rr.kidney.length ? `<section class="card"><h2 style="margin-bottom:4px">Kidney related</h2>${rr.kidney.map(resultRow).join('')}</section>` : ''}
+    ${rr.other.length ? `<section class="card"><h2 style="margin-bottom:4px">Other parameters</h2>${rr.other.map(resultRow).join('')}</section>` : ''}`;
   // Only tests found in two or more reports can show a trend.
-  const metrics = LABS.filter(L => labPts(L.k).length >= 2), once = LABS.filter(L => labPts(L.k).length === 1);
+  const otherKeys = [...new Set(list.flatMap(r => (r.others || []).map(o => o.k)))];
+  const allMeta = [...LABS.map(L => ({ ...L })), ...otherKeys.map(metaOf)];
+  const metrics = allMeta.filter(L => labPts(L.k).length >= 2), once = allMeta.filter(L => labPts(L.k).length === 1);
+  const segOf = ms => `<div class="seg">${ms.map(m => `<button data-act="labMetric" data-k="${esc(m.k)}" aria-pressed="${labMetric === m.k}">${esc(m.label)}</button>`).join('')}</div>`;
+  const mK = metrics.filter(m => !m.other), mO = metrics.filter(m => m.other);
   if (!metrics.some(m => m.k === labMetric) && metrics.length) labMetric = metrics[0].k;
   const sameDay = list.length >= 2 && new Set(list.map(r => r.date)).size === 1;
   const trend = list.length < 2 ? '' : `<section class="card stack"><h2>Over time</h2>
-    ${metrics.length ? `<div class="seg">${metrics.map(m => `<button data-act="labMetric" data-k="${m.k}" aria-pressed="${labMetric === m.k}">${m.label}</button>`).join('')}</div>
+    ${metrics.length ? `${mK.length ? `${mO.length ? '<h3 class="small muted">Kidney related</h3>' : ''}${segOf(mK)}` : ''}${mO.length ? `<h3 class="small muted">Other parameters</h3>${segOf(mO)}` : ''}
     ${labChart(labMetric)}` : `<p class="muted">None of the tests appear in more than one report yet, so there is nothing to compare.</p>`}
     ${sameDay ? `<p class="small" style="color:var(--warn);font-weight:700">All your reports have the same date. If they are from different days, fix the dates in All reports below.</p>` : ''}
     ${once.length ? `<p class="muted small">In one report only: ${esc(once.map(L => L.label).join(', '))}.</p>` : ''}
@@ -2049,6 +2119,8 @@ document.addEventListener('click', async e => {
     case 'rClose': closeReport(); break;
     case 'rRetry': readReport(); break;
     case 'rSave': saveReport(); break;
+    case 'rAddOther': if (rdraft?.data){ (rdraft.data.others ||= []).push({ n:'', v:'', u:'', lo:'', hi:'', f:'', g:'other' }); renderReportSheet(); setTimeout(() => { const ins = document.querySelectorAll('#rsheetPanel [data-of="n"]'); ins[ins.length - 1]?.focus(); }, 30); } break;
+    case 'rRmOther': if (rdraft?.data?.others){ rdraft.data.others.splice(i, 1); renderReportSheet(); } break;
     case 'labMetric': labMetric = b.dataset.k; render(); break;
     case 'rmReport': if (arm('r' + b.dataset.id, b, 'Tap again')){ S.reports = S.reports.filter(r => r.id !== b.dataset.id); persist(); render(); } break;
   }
@@ -2067,6 +2139,7 @@ document.addEventListener('input', e => {
   }
   if (t.dataset.bp){ bpForm[t.dataset.bp] = t.value; return; }
   if (rdraft?.data && t.dataset.rf === 'date'){ if (/^\d{4}-\d\d-\d\d$/.test(t.value)) rdraft.data.date = t.value; return; }
+  if (rdraft?.data && t.dataset.ro != null){ const o = rdraft.data.others?.[Number(t.dataset.ro)]; if (o){ o[t.dataset.of] = t.value; if (t.dataset.of !== 'n' && t.dataset.of !== 'u') o.f = ''; } return; }
   if (rdraft?.data && t.dataset.rv){ const v = Number(t.value), k = t.dataset.rv; if (Number.isFinite(v) && v > 0) rdraft.data.values[k] = { value: v, flag: '' }; else if (rdraft.manual) delete rdraft.data.values[k]; return; }
   if (draft && t.dataset.f && t.closest('#sheetPanel')){
     const it = draft.items[Number(t.dataset.i)]; if (!it) return;
