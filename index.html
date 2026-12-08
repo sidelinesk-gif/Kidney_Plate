@@ -16,6 +16,7 @@
 </head>
 <body>
 <title>Sanjeev's Plate</title>
+<meta name="claude:search" content="A private daily tracker for food, weight, blood pressure and lab reports, with daily nutrient limits, charts and gentle weekly recaps. You log meals by typing or photo, record readings and see trends. Calm green cards on a soft background, like a health diary app.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -208,7 +209,7 @@ textarea{min-height:70px;resize:vertical}
 .lab:last-child{border-bottom:none}
 .lab .v{font-weight:700;font-variant-numeric:tabular-nums}
 .lab .d{font-size:.8rem;color:var(--muted);min-width:54px;text-align:right;font-variant-numeric:tabular-nums}
-.lab .v.high,.lab .v.low{color:var(--bad)}
+.lab .v.high,.lab .v.low,.lab-off{color:var(--bad)}
 .lab .u{font-size:.78rem;color:var(--muted);font-weight:400}
 .pages{display:flex;gap:8px;overflow-x:auto}
 .pages img{height:120px;width:auto;border-radius:10px;border:1px solid var(--line)}
@@ -361,6 +362,7 @@ select.onb-big{padding-left:44px!important;text-align-last:center}
 .badge:not(.got) b{color:var(--muted)}
 .bprog{display:block;width:80%;height:5px;border-radius:99px;background:color-mix(in srgb,var(--ink) 8%,transparent);overflow:hidden;margin-top:3px}
 .bprog i{display:block;height:100%;background:var(--accent);border-radius:99px}
+.rdate{width:auto!important;min-height:38px!important;padding:6px 10px!important;font-size:.9rem}
 </style>
 
 <div id="app">
@@ -1653,28 +1655,47 @@ function saveReport(){
   else if (e1 && e0 && e1.v === e0.v) celebrate('Holding steady', 'Your eGFR has not dropped since the last report.', false);
   else toast('Report saved');
 }
+const labPts = k => sortedReports().map(r => ({ d: r.date, v: k === 'egfr' ? egfrOf(r)?.v : r.values[k]?.value, f: r.values[k]?.flag })).filter(p => p.v != null);
+function niceTicks(lo, hi){
+  const raw = (hi - lo) / 3, p = Math.pow(10, Math.floor(Math.log10(raw || 1)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * p).find(x => x >= raw) || raw;
+  const a = Math.floor(lo / step) * step, b = Math.ceil(hi / step) * step, t = [];
+  for (let v = a; v <= b + step / 2; v += step) t.push(Math.round(v * 1000) / 1000);
+  return t;
+}
 function labChart(k){
-  const L = LBY[k];
-  const pts = sortedReports().map(r => ({ d: r.date, v: k === 'egfr' ? egfrOf(r)?.v : r.values[k]?.value })).filter(p => p.v != null);
-  if (pts.length < 2) return `<p class="muted small">Add another report to see how ${esc(L.label)} changes.</p>`;
-  const W = 360, H = 180, x0 = 40, x1 = 340, y0 = 16, y1 = 148;
+  const L = LBY[k], pts = labPts(k);
+  if (pts.length < 2) return `<p class="muted small">Add another report with ${esc(L.label)} to see how it changes.</p>`;
+  const W = 360, H = 190, x0 = 44, x1 = 336, y0 = 14, y1 = 150;
   let lo = Math.min(...pts.map(p => p.v)), hi = Math.max(...pts.map(p => p.v));
-  if (L.hi != null) hi = Math.max(hi, L.hi); if (L.lo != null) lo = Math.min(lo, L.lo);
-  const pd = (hi - lo) * .12 || 1; lo = Math.max(0, lo - pd); hi = hi + pd;
-  const x = i => pts.length === 1 ? (x0+x1)/2 : x0 + i / (pts.length - 1) * (x1 - x0), y = v => y1 - (v - lo) / (hi - lo) * (y1 - y0);
+  if (L.hi != null && L.hi < hi * 1.6) hi = Math.max(hi, L.hi);
+  if (L.lo != null && L.lo > lo * .6) lo = Math.min(lo, L.lo);
+  if (hi - lo < 1e-9){ lo -= Math.abs(lo) * .1 || 1; hi += Math.abs(hi) * .1 || 1; }
+  const ticks = niceTicks(Math.max(0, lo), hi); lo = ticks[0]; hi = ticks[ticks.length - 1];
+  // space points by real date; reports on the same day sit side by side
+  const t0 = parseKey(pts[0].d), span = (parseKey(pts[pts.length - 1].d) - t0) / 864e5;
+  const xs = pts.map((p, i) => span > 0 ? (parseKey(p.d) - t0) / 864e5 / span : i / (pts.length - 1));
+  for (let i = 1; i < xs.length; i++) if (xs[i] - xs[i - 1] < .06) xs[i] = Math.min(1, xs[i - 1] + .06);
+  const x = i => x0 + xs[i] * (x1 - x0), y = v => y1 - (v - lo) / (hi - lo) * (y1 - y0);
   let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(L.label)} across your reports">`;
-  const bandLo = L.lo ?? lo, bandHi = L.hi ?? hi;
-  s += `<rect x="${x0}" width="${x1-x0}" y="${y(bandHi)}" height="${Math.max(0, y(bandLo) - y(bandHi))}" fill="var(--good-soft)"/>`;
-  for (const t of [lo, (lo+hi)/2, hi]) s += `<text x="${x0-6}" y="${y(t)+3}" text-anchor="end">${fmtLab(t)}</text>`;
-  const path = pts.map((p,i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join('');
+  const bLo = Math.max(lo, L.lo ?? lo), bHi = Math.min(hi, L.hi ?? hi);
+  if (bHi > bLo) s += `<rect x="${x0}" width="${x1 - x0}" y="${y(bHi)}" height="${y(bLo) - y(bHi)}" fill="var(--good-soft)"/>`;
+  for (const t of ticks) s += `<line x1="${x0}" x2="${x1}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${x0 - 6}" y="${y(t) + 3}" text-anchor="end">${fmtLab(t)}</text>`;
+  const path = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join('');
   s += `<path d="${path}" fill="none" stroke="var(--plum)" stroke-width="2.4" stroke-linejoin="round"/>`;
-  pts.forEach((p,i) => {
-    s += `<circle cx="${x(i)}" cy="${y(p.v)}" r="4" fill="var(--surface)" stroke="var(--plum)" stroke-width="2"><title>${esc(fmtDate(p.d,{day:'numeric',month:'short',year:'numeric'}))}: ${fmtLab(p.v)} ${L.unit}</title></circle>`;
-    if (pts.length <= 6 || i === 0 || i === pts.length - 1) s += `<text x="${x(i)}" y="${y1+16}" text-anchor="middle">${esc(fmtDate(p.d,{month:'short',year:'2-digit'}))}</text>`;
+  let lastLab = -99, lastText = '';
+  pts.forEach((p, i) => {
+    s += `<circle cx="${x(i).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="4.5" fill="var(--surface)" stroke="var(--plum)" stroke-width="2"><title>${esc(fmtDate(p.d, { day:'numeric', month:'short', year:'numeric' }))}: ${fmtLab(p.v)} ${L.unit}</title></circle>`;
+    const n = pts.length - 1;
+    const lt = fmtDate(p.d, { month:'short', year:'2-digit' });
+    if ((i === 0 || i === n || (x(i) - lastLab > 46 && x(n) - x(i) > 46)) && lt !== lastText && (i === 0 || x(i) - lastLab > 30)){ lastText = lt;
+      s += `<text x="${x(i).toFixed(1)}" y="${y1 + 17}" text-anchor="${i === 0 ? 'start' : i === pts.length - 1 ? 'end' : 'middle'}">${esc(fmtDate(p.d, { month:'short', year:'2-digit' }))}</text>`; lastLab = x(i); }
   });
-  const last = pts[pts.length-1];
-  s += `<text x="${x(pts.length-1)}" y="${y(last.v)-9}" text-anchor="end" style="fill:var(--ink);font-weight:700">${fmtLab(last.v)}</text></svg>`;
-  return s;
+  const last = pts[pts.length - 1];
+  s += `<text x="${x(pts.length - 1)}" y="${y(last.v) - 10}" text-anchor="end" style="fill:var(--ink);font-weight:700">${fmtLab(last.v)}</text></svg>`;
+  const rows = [...pts].reverse().map((p, j, a) => { const prevV = a[j + 1]?.v, f = flagOf(L, p.v, p.f);
+    return `<li><span class="small">${esc(fmtDate(p.d, { day:'numeric', month:'short', year:'numeric' }))}</span><span class="row" style="gap:8px"><b class="num ${f !== 'normal' ? 'lab-off' : ''}">${fmtLab(p.v)} <span class="muted small" style="font-weight:500">${L.unit}</span></b>${prevV != null && Math.abs(p.v - prevV) >= .005 ? `<span class="muted small num">${p.v > prevV ? '↑' : '↓'} ${fmtLab(Math.abs(p.v - prevV))}</span>` : ''}</span></li>`; }).join('');
+  return s + `<ul class="wlist">${rows}</ul>`;
 }
 function renderReports(){
   const list = sortedReports(), latest = list[list.length-1], prev = list[list.length-2];
@@ -1709,12 +1730,17 @@ function renderReports(){
     const diff = pv != null ? x.value - pv : null;
     return `<div class="lab"><span>${L.label} <span class="u">${L.unit}</span></span><span class="v ${f}">${fmtLab(x.value)}${f !== 'normal' ? ` <span class="small">${f}</span>` : ''}</span><span class="d">${diff == null || Math.abs(diff) < 0.005 ? '' : (diff > 0 ? '↑ ' : '↓ ') + fmtLab(Math.abs(diff))}</span></div>`;
   }).join('')}</section>`;
-  const metrics = LABS.filter(L => list.some(r => L.k === 'egfr' ? egfrOf(r) : r.values[L.k]));
+  // Only tests found in two or more reports can show a trend.
+  const metrics = LABS.filter(L => labPts(L.k).length >= 2), once = LABS.filter(L => labPts(L.k).length === 1);
   if (!metrics.some(m => m.k === labMetric) && metrics.length) labMetric = metrics[0].k;
-  const trend = metrics.length ? `<section class="card stack"><h2>Over time</h2>
-    <div class="seg">${metrics.map(m => `<button data-act="labMetric" data-k="${m.k}" aria-pressed="${labMetric === m.k}">${m.label}</button>`).join('')}</div>
-    ${labChart(labMetric)}</section>` : '';
-  const hist = `<section class="card"><h2 style="margin-bottom:6px">All reports</h2><ul class="wlist">${[...list].reverse().map(r => { const ee = egfrOf(r); return `<li><span>${esc(fmtDate(r.date,{day:'numeric',month:'short',year:'numeric'}))}${ee ? ` <span class="muted small">· Stage ${stageOf(ee.v)}</span>` : ''}</span><button class="rmbtn" data-act="rmReport" data-id="${esc(r.id)}">Remove</button></li>`; }).join('')}</ul></section>`;
+  const sameDay = list.length >= 2 && new Set(list.map(r => r.date)).size === 1;
+  const trend = list.length < 2 ? '' : `<section class="card stack"><h2>Over time</h2>
+    ${metrics.length ? `<div class="seg">${metrics.map(m => `<button data-act="labMetric" data-k="${m.k}" aria-pressed="${labMetric === m.k}">${m.label}</button>`).join('')}</div>
+    ${labChart(labMetric)}` : `<p class="muted">None of the tests appear in more than one report yet, so there is nothing to compare.</p>`}
+    ${sameDay ? `<p class="small" style="color:var(--warn);font-weight:700">All your reports have the same date. If they are from different days, fix the dates in All reports below.</p>` : ''}
+    ${once.length ? `<p class="muted small">In one report only: ${esc(once.map(L => L.label).join(', '))}.</p>` : ''}
+  </section>`;
+  const hist = `<section class="card"><h2 style="margin-bottom:6px">All reports</h2><ul class="wlist">${[...list].reverse().map(r => { const ee = egfrOf(r); return `<li><span class="row" style="gap:8px"><label class="vh" for="rd-${esc(r.id)}">Report date</label><input id="rd-${esc(r.id)}" class="rdate" type="date" data-rdate="${esc(r.id)}" value="${esc(r.date)}" max="${todayKey()}">${ee ? `<span class="muted small">Stage ${stageOf(ee.v)}</span>` : ''}</span><button class="rmbtn" data-act="rmReport" data-id="${esc(r.id)}">Remove</button></li>`; }).join('')}</ul></section>`;
   return `<h1>Reports</h1>${stageCard}${tips}${upload}${results}${trend}${hist}`;
 }
 
@@ -2056,6 +2082,7 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.dataset.goal || t.dataset.prof) render();
+  if (t.dataset.rdate && /^\d{4}-\d\d-\d\d$/.test(t.value) && t.value <= todayKey()){ const r = S.reports.find(x => x.id === t.dataset.rdate); if (r){ r.date = t.value; persist(); render(); toast('Report date changed'); } }
   if (onb && t.dataset.onb === 'salt'){ onb.v.salt = t.value; renderOnb(); }
   if (draft && t.dataset.f === 'name' && t.closest('#sheetPanel')){ const it = draft.items[Number(t.dataset.i)]; if (it) relookup(it); }
 });
