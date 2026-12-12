@@ -360,6 +360,28 @@ select.onb-big{padding-left:44px!important;text-align-last:center}
 .badge.got{background:linear-gradient(160deg,var(--sun-soft),var(--surface));border-color:color-mix(in srgb,var(--sun) 45%,var(--line))}
 .badge.got .bico{filter:none;opacity:1;box-shadow:0 6px 14px -8px color-mix(in srgb,var(--sun) 80%,transparent)}
 .badge:not(.got) b{color:var(--muted)}
+.planbtn,.plan-head{display:flex;align-items:center;gap:12px;width:100%;border:0;background:none;padding:0;color:inherit;font:inherit;cursor:pointer;text-align:left}
+.planbtn{padding:14px 16px;border-radius:var(--r);border:1px solid color-mix(in srgb,var(--plum) 35%,var(--line));background:linear-gradient(135deg,color-mix(in srgb,var(--plum) 14%,var(--surface)),var(--surface));box-shadow:var(--shadow)}
+.planbtn[disabled]{opacity:.55;cursor:default}
+.planbtn small,.plan-head small{display:block;color:var(--muted);font-size:.84rem;font-weight:400;margin-top:1px}
+.pico{flex:none;width:38px;height:38px;border-radius:12px;display:grid;place-items:center;font-size:1.15rem;background:color-mix(in srgb,var(--plum) 18%,var(--surface))}
+.plan-row{display:flex;flex-direction:column;gap:8px}
+.plan{border:1px solid color-mix(in srgb,var(--plum) 30%,var(--line))}
+.chev{flex:none;font-size:1.5rem;line-height:1;color:var(--muted);transition:transform .2s;transform:rotate(90deg)}
+.planbtn .chev{transform:none}
+.chev.up{transform:rotate(-90deg)}
+.ptiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.ptile{border-radius:12px;padding:8px 10px;background:var(--cs);display:flex;flex-direction:column}
+.ptile b{font-family:var(--f-display);font-size:1.1rem;color:var(--c)}
+.ptile span{font-size:.74rem;color:var(--muted);font-weight:700}
+.pmeal{border-top:1px solid var(--line);padding-top:10px}
+.pmeal.done{opacity:.6}
+.pitems{list-style:none;margin:0 0 6px;padding:0;display:flex;flex-direction:column;gap:8px}
+.pitems li{display:flex;gap:8px;align-items:flex-start}
+.small-btn{min-height:36px;padding:6px 12px;font-size:.88rem}
+.dchip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);background:var(--surface-2);border-radius:99px;padding:4px 4px 4px 12px;font-size:.9rem}
+.dchip button{border:0;background:none;width:28px;height:28px;border-radius:50%;cursor:pointer;color:var(--muted);font-size:.85rem}
+.dchip button:hover{background:var(--surface)}
 .bprog{display:block;width:80%;height:5px;border-radius:99px;background:color-mix(in srgb,var(--ink) 8%,transparent);overflow:hidden;margin-top:3px}
 .bprog i{display:block;height:100%;background:var(--accent);border-radius:99px}
 .rdate{width:auto!important;min-height:38px!important;padding:6px 10px!important;font-size:.9rem}
@@ -579,7 +601,7 @@ const labelFor = hm => { const [a, b] = String(hm).split(':').map(Number), h = (
 const autoLabel = () => { const n = new Date(); return labelFor(`${n.getHours()}:${n.getMinutes()}`); };
 
 /* ---------- storage (this phone only) ---------- */
-function fresh(){ return { v:1, ach:{}, achInit:true, profile:{}, custom:{}, weights:{}, meals:[], reports:[], bp:[], lastBackup:null }; }
+function fresh(){ return { v:1, ach:{}, achInit:true, profile:{}, custom:{}, weights:{}, meals:[], reports:[], bp:[], lastBackup:null, dislikes:[], plan:null }; }
 function cleanAch(a){ const o = {}; if (a && typeof a === 'object') for (const [k, v] of Object.entries(a)) if (/^[a-z0-9_]{1,20}$/.test(k) && /^\d{4}-\d\d-\d\d$/.test(v)) o[k] = v; return o; }
 function cleanProfile(p){
   p = p && typeof p === 'object' ? p : {};
@@ -589,6 +611,7 @@ function cleanProfile(p){
   const by = Number(p.birthYear); if (Number.isInteger(by) && by >= Y - 110 && by <= Y - 10) o.birthYear = by;
   if (COUNTRIES.includes(p.country)) o.country = p.country;
   if (SALT.some(x => x.k === p.salt)) o.salt = p.salt;
+  if (typeof p.likes === 'string' && p.likes.trim()) o.likes = p.likes.replace(/\s+/g, ' ').trim().slice(0, 600);
   return o;
 }
 const SLOTS = ['Morning','Afternoon','Evening','Night'];
@@ -638,7 +661,23 @@ function normalize(d){
   if (d.custom && typeof d.custom === 'object') for (const n of NUTS) if (num(d.custom[n.k])) custom[n.k] = Number(d.custom[n.k]);
   const reports = Array.isArray(d.reports) ? d.reports.map(cleanReport).filter(Boolean) : [];
   const bp = Array.isArray(d.bp) ? d.bp.map(cleanBP).filter(Boolean) : [];
-  return { v:1, profile: cleanProfile(d.profile), custom, weights:w, meals, reports, bp, lastBackup: d.lastBackup || null, lastStreak: Number(d.lastStreak) || 0, lastGreatDay: typeof d.lastGreatDay === 'string' ? d.lastGreatDay : '', ach: cleanAch(d.ach), achInit: !!d.achInit, recapSeen: typeof d.recapSeen === 'string' ? d.recapSeen : '' };
+  return { v:1, profile: cleanProfile(d.profile), custom, weights:w, meals, reports, bp, lastBackup: d.lastBackup || null, lastStreak: Number(d.lastStreak) || 0, lastGreatDay: typeof d.lastGreatDay === 'string' ? d.lastGreatDay : '', ach: cleanAch(d.ach), achInit: !!d.achInit, recapSeen: typeof d.recapSeen === 'string' ? d.recapSeen : '', dislikes: cleanDislikes(d.dislikes), plan: cleanStoredPlan(d.plan) };
+}
+// Foods the person never wants suggested: short lowercase names, newest last, at most 80.
+const dislikeKey = n => String(n || '').toLowerCase().replace(/\(.*?\)/g, ' ').replace(/[^a-z0-9\u0900-\u097f ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+function cleanDislikes(a){ const out = []; if (Array.isArray(a)) for (const x of a){ const k = dislikeKey(x); if (k && !out.includes(k)) out.push(k); } return out.slice(-80); }
+// Only today's plan is kept; yesterday's is dropped on load.
+function cleanPlanItem(x){
+  const n = v => Math.max(0, Math.round((Number(v) || 0) * 10) / 10);
+  const b = x?.base || {};
+  return { name: String(x?.name || 'Food').slice(0, 80), portion: String(x?.portion || '').slice(0, 80),
+    base: { cal: n(b.cal ?? x?.calories), pro: n(b.pro ?? x?.protein_g), na: n(b.na ?? x?.sodium_mg), pot: n(b.pot ?? x?.potassium_mg), phos: n(b.phos ?? x?.phosphorus_mg) }, sug: n(x?.sug ?? x?.sugar_g) };
+}
+function cleanStoredPlan(p){
+  if (!p || typeof p !== 'object' || p.date !== todayKey() || !Array.isArray(p.meals)) return null;
+  const meals = p.meals.slice(0, 8).map(m => ({ label: MEALS.includes(m?.label) ? m.label : 'Snack', time: /^\d\d:\d\d$/.test(m?.time) ? m.time : '12:00',
+    why: String(m?.why || '').slice(0, 200), logged: !!m?.logged, items: (Array.isArray(m?.items) ? m.items : []).slice(0, 10).map(cleanPlanItem) })).filter(m => m.items.length);
+  return meals.length ? { date: p.date, made: String(p.made || '').slice(0, 5), note: String(p.note || '').slice(0, 240), meals } : null;
 }
 function cleanStoredItem(it){
   const base = {}; for (const n of NUTS) base[n.k] = Math.max(0, Number(it?.base?.[n.k]) || 0);
@@ -964,6 +1003,7 @@ function renderToday(){
   ${isToday ? todayRecap() : ''}
   ${weighCard}
   ${addCard}
+  ${isToday ? planCard() : ''}
   ${weightAlerts(T, true)}
   <section class="card" aria-label="Daily totals">
     <div class="row" style="justify-content:space-between;margin-bottom:10px"><h2>${isToday ? 'So far today' : 'Day total'}</h2><span class="muted small">${tot.n} meal${tot.n === 1 ? '' : 's'}</span></div>
@@ -1479,6 +1519,9 @@ function renderGoals(){
       <div class="goalrow" style="border-bottom:none;grid-template-columns:1fr 190px"><label for="p-salt" style="font-weight:700">Salt at home</label><select id="p-salt" data-prof="salt">${P.salt ? '' : '<option value="" selected>Choose…</option>'}${SALT.map(x => `<option value="${x.k}" ${P.salt === x.k ? 'selected' : ''}>${x.label}</option>`).join('')}</select></div>
     </div>
     ${T.W ? `<p class="small muted">${esc(basisText(T))}</p>` : '<p class="small muted">Add your weight on the Today tab to get calorie and protein goals.</p>'}
+    <div class="field"><label for="p-likes" style="font-weight:700">Foods you enjoy</label><span class="muted small">Write anything, in any order. Used to plan your day.</span>
+      <textarea id="p-likes" data-prof="likes" rows="3" maxlength="600" placeholder="e.g. poha, besan chilla, lauki sabzi, dal chawal, paneer, masala chai with less sugar, guava">${esc(P.likes || '')}</textarea></div>
+    ${dislikesUI()}
   </section>`;
   const lb = S.lastBackup ? Math.floor((Date.now() - new Date(S.lastBackup)) / 864e5) : null;
   const counts = `${S.meals.length} meal${S.meals.length === 1 ? '' : 's'} and ${Object.keys(S.weights).length} weight entr${Object.keys(S.weights).length === 1 ? 'y' : 'ies'}`;
@@ -1979,6 +2022,7 @@ function saveMeal(){
     persist(); closeDraft(); render(); toast('Meal updated'); return;
   }
   S.meals.push({ id: uid(), date: d.date, label: d.label, time, items });
+  if (d.planIdx != null && S.plan?.meals[d.planIdx] && d.date === S.plan.date) S.plan.meals[d.planIdx].logged = true;
   persist(); closeDraft(); viewDate = d.date; tab = 'today'; render();
   if (!badgeWin()) mealWin(d);
 }
@@ -1988,6 +2032,188 @@ function editMeal(id){
   draft = null;
   openDraft({ date: m.date, label: m.label, time: m.time, timeSet: true, labelSet: true, editId: m.id,
     items: m.items.map(it => ({ ...cleanStoredItem(it), id: uid(), src: 'saved', open: false, note: '' })) });
+}
+
+/* ---------- plan my day ---------- */
+let planBusy = false, planErr = '', planOpen = false, planCtl = null;
+const hmOf = m => { m = ((Math.round(m / 5) * 5) % 1440 + 1440) % 1440; return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`; };
+const foodKey = n => dislikeKey(n).replace(/\b\d+(\.\d+)?\b/g, '').replace(/\s+/g, ' ').trim().slice(0, 30);
+// The last 30 days (today left out) boiled down to a few lines: usual time of each meal, how often, and the foods eaten most.
+function routine(){
+  const today = todayKey(), from = addDays(today, -30);
+  const ms = S.meals.filter(m => m.date >= from && m.date < today);
+  const days = new Set(ms.map(m => m.date)).size;
+  const slots = [], lines = [];
+  if (!days) return { days, slots, text: '' };
+  for (const L of MEALS){
+    const a = ms.filter(m => m.label === L).map(m => ({ m, t: toMin(m.time) + (L === 'Dinner' && toMin(m.time) < 240 ? 1440 : 0) })).sort((x, y) => x.t - y.t);
+    if (!a.length) continue;
+    // Split one label into separate slots when times are far apart (tea at 7 and at 5).
+    const groups = [[a[0]]];
+    for (let i = 1; i < a.length; i++){ if (a[i].t - a[i-1].t > 150) groups.push([]); groups[groups.length - 1].push(a[i]); }
+    for (const g of groups){
+      const nd = new Set(g.map(x => x.m.date)).size;
+      if (nd < Math.min(3, days)) continue;
+      const t = hmOf(g[g.length >> 1].t), cnt = {};
+      for (const x of g) for (const k of new Set(x.m.items.map(it => foodKey(it.name)).filter(Boolean))) cnt[k] = (cnt[k] || 0) + 1;
+      const top = Object.entries(cnt).sort((p, q) => q[1] - p[1]).slice(0, 6);
+      slots.push({ label: L, time: t, n: nd });
+      lines.push(`${L} ~${t}, ${nd}/${days} days: ${top.map(([k, v]) => `${k} ${v}`).join(', ')}`);
+    }
+  }
+  const daily = {}; for (const n of NUTS) daily[n.k] = 0;
+  for (const m of ms) for (const it of m.items) for (const n of NUTS) daily[n.k] += itemVal(it, n.k);
+  lines.push(`Average logged day: ${fmt(daily.cal / days)} kcal, protein ${fmt(daily.pro / days)} g, sodium ${fmt(daily.na / days)} mg, potassium ${fmt(daily.pot / days)} mg`);
+  slots.sort((x, y) => x.time.localeCompare(y.time));
+  return { days, slots, text: lines.join('\n') };
+}
+// Latest value of each test (across all reports), plus what is out of range.
+function labFacts(){
+  const reps = sortedReports().reverse(), bits = [], flags = {};
+  if (!reps.length) return { text: '', flags };
+  const KEY = ['egfr','creatinine','urea','potassium','sodium','phosphorus','uric_acid','hba1c','hemoglobin','albumin','bicarbonate','calcium','uacr'];
+  for (const L of LABS){
+    const r = reps.find(r => L.k === 'egfr' ? egfrOf(r) : r.values[L.k]); if (!r) continue;
+    const v = L.k === 'egfr' ? egfrOf(r).v : r.values[L.k].value, f = flagOf(L, v, r.values[L.k]?.flag);
+    if (f === 'high' || f === 'low') flags[L.k] = f;
+    if (f === 'high' || f === 'low' || KEY.includes(L.k)) bits.push(`${L.label} ${fmtLab(v)} ${L.unit}${f === 'high' || f === 'low' ? ' (' + f + ')' : ''}`);
+    if (L.k === 'hba1c') flags.hba1cV = v;
+  }
+  const seen = new Set();
+  for (const r of reps) for (const o of r.others || []){ if (seen.has(o.k)) continue; seen.add(o.k);
+    if (o.f === 'high' || o.f === 'low'){ bits.push(`${o.n} ${fmtLab(o.v)} ${o.u} (${o.f})`); if (o.f === 'high' && /glucose|sugar|\bfbs\b|\bppbs\b|\brbs\b/i.test(o.n)) flags.glucose = true; } }
+  flags.sugar = (flags.hba1cV != null && flags.hba1cV >= 5.7) || !!flags.glucose;
+  return { text: bits.slice(0, 24).join('; '), flags, date: reps[0].date };
+}
+// Words that mean sweet food. Phrases like "without sugar" or "sweet potato" are taken out before checking.
+const SWEET = /\b(jam|jelly|honey|sugar|sugary|sweets?|sweetened|mithai|halwa|kheer|payasam|ladd?oo?|jalebi|gulab jamun|rasgulla|rasmalai|barfi|burfi|peda|juice|sharbat|squash|cola|soda|soft drink|chocolate|cake|pastry|ice cream|kulfi|marmalade|syrup|candy|toffee|gur|jaggery|custard|dessert|shrikhand|cookies?|glucose biscuits?)\b/;
+const NOT_SWEET = /\b(no|without|less|zero|low|minus)[ -]sugar\b|\bsugar[ -]?free\b|\bunsweetened\b|\bsweet (potato|corn|lime)\b|\b(lemon|lime) juice\b/g;
+const isSweet = name => SWEET.test(String(name).toLowerCase().replace(NOT_SWEET, ' '));
+function isDisliked(name){
+  const k = dislikeKey(name); if (!k) return false;
+  return S.dislikes.some(d => d && (k === d || (' ' + k + ' ').includes(' ' + d + ' ')));
+}
+function planBlocked(name, flags){ return isDisliked(name) || (flags.sugar && isSweet(name)); }
+function planLimits(T, flags){ return { sug: flags.sugar ? 25 : 40 }; }
+function planPrompt(ctx){
+  const { T, R, lab, now, eaten, eatTot } = ctx, f = lab.flags, sug = planLimits(T, f).sug;
+  const lim = `calories ${T.cal ? `${fmt(T.cal.min)}–${fmt(T.cal.max)} (aim ${fmt(T.cal.target)})` : 'about 1,800'} kcal; protein ${T.pro ? `${fmt(T.pro.min)}–${fmt(T.pro.max)}` : '45–55'} g; sodium under ${fmt(T.na.max)} mg; potassium under ${fmt(T.pot.max)} mg; phosphorus under ${fmt(T.phos.max)} mg; sugar under ${sug} g`;
+  const rules = [];
+  if (f.sugar) rules.push(`Blood sugar is high${f.hba1cV ? ` (HbA1c ${fmtLab(f.hba1cV)}%)` : ''}: NO jam, jelly, honey, sugar, jaggery, sweets, mithai, desserts, fruit juice, sweetened drinks, sweet biscuits or white bread — even if calories are short. Fill a calorie gap with protein, whole grains, a little oil or ghee, roasted chana or makhana instead. Tea or coffee only without sugar.`);
+  if (f.potassium === 'high') rules.push('Potassium is high: no banana, coconut water, orange, mosambi, chikoo, dried fruit, potato, sweet potato, spinach, arbi, tomato-heavy gravy, or big servings of rajma or chole. Prefer lauki, tori, tinda, cabbage, cauliflower, capsicum, beans, apple, papaya, guava, pear. Say "soak and boil, drain water" for any potato or leafy vegetable.');
+  if (f.uric_acid === 'high') rules.push('Uric acid is high: keep purines low — no organ meat, red meat, shellfish or sardines; small dal portions; avoid large servings of rajma, chole and masoor.');
+  if (f.phosphorus === 'high') rules.push('Phosphorus is high: at most one small dairy serving, no cola, processed cheese, packaged or bakery food with phosphate additives.');
+  if (f.sodium === 'low' || f.sodium === 'high') rules.push(`Blood sodium is ${f.sodium}: keep fluids moderate and salt steady.`);
+  if (f.albumin === 'low') rules.push('Albumin is low: reach the protein goal with good protein (egg white, paneer in small amounts, dal, chicken, fish).');
+  if (f.hemoglobin === 'low') rules.push('Haemoglobin is low: include iron-rich foods that are low in potassium (egg, chicken, poha with lemon, garden cress seeds) with vitamin C.');
+  if (f.egfr === 'low' || f.creatinine === 'high' || f.urea === 'high') rules.push('Kidney function is reduced: keep protein inside the goal range, not above it.');
+  const left = eaten.length ? `\nAlready eaten today: ${eaten.map(m => `${m.label} ${m.time} (${m.items.map(i => i.name).join(', ')})`).join('; ')}. Totals so far: ${fmt(eatTot.cal)} kcal, protein ${fmt(eatTot.pro)} g, sodium ${fmt(eatTot.na)} mg, potassium ${fmt(eatTot.pot)} mg, phosphorus ${fmt(eatTot.phos)} mg.\nPlan ONLY the meals still to come today (after ${now}), so that eaten + planned stays within the daily limits. Do not repeat a meal that was already eaten.` : `\nThe time now is ${now}. Plan the whole day.`;
+  return [
+    `You are a renal dietitian planning today's meals for ${whoText()}.`,
+    `Daily limits: ${lim}.${left}`,
+    R.days ? `Their real routine over the last ${R.days} days (meal ~usual time, days eaten, foods with how many days):\n${R.text}` : 'They have no eating history yet; use typical meal times for their country.',
+    lab.text ? `Latest blood and urine results: ${lab.text}. Take every result into account.` : '',
+    S.profile.likes ? `Foods they enjoy (use these where safe): "${S.profile.likes}"` : '',
+    S.dislikes.length ? `NEVER suggest these, or dishes made mainly from them: ${S.dislikes.join(', ')}.` : '',
+    'Rules:',
+    '- Use EXACTLY the usual meal times from the routine. Keep the same meals they eat; add at most one small extra snack only if calories would be far short.',
+    '- Respect daily habits (foods eaten most days): keep them, adjusting portion or making a kidney-friendlier version. Change at most one or two things per meal so the day feels familiar.',
+    `- Use ${homeFood()} cooked ${SALT_WORDS[saltLevel()]}, with household portions (${country() === 'India' ? 'katori, roti count, cup, glass, piece' : 'bowl, cup, glass, piece, slice'}) and grams.`,
+    ...rules.map(r => '- ' + r),
+    '- Give nutrients for each item for its portion. Keep the day total inside every limit.',
+    'Reply with only JSON in exactly this shape:',
+    '{"meals":[{"label":"Breakfast","time":"08:15","items":[{"name":"Vegetable poha","portion":"1 plate (150 g)","calories":250,"protein_g":5,"sodium_mg":180,"potassium_mg":160,"phosphorus_mg":90,"sugar_g":2}],"why":"Under 10 words: why this meal suits them"}],"note":"One short sentence on what today\'s plan focuses on and why."}',
+    '"label" is one of Breakfast, Lunch, Snack, Dinner. "time" is 24-hour HH:MM.'
+  ].filter(Boolean).join('\n');
+}
+async function makePlan(){
+  if (!sample || planBusy) return;
+  const today = todayKey(), now = nowHM(), T = goals(today), R = routine(), lab = labFacts();
+  const eaten = dayMeals(today), eatTot = sumItems(eaten.flatMap(m => m.items));
+  planCtl?.abort(); planCtl = new AbortController(); const sig = planCtl.signal;
+  planBusy = true; planErr = ''; render();
+  try {
+    const res = await sample.json(planPrompt({ T, R, lab, now, eaten, eatTot }), { signal: sig });
+    const plan = buildPlan(res, R, lab.flags, eaten);
+    if (!plan) planErr = eaten.length >= 3 ? 'Nothing left to plan for today.' : 'The plan came back empty. Tap "Try again".';
+    else { S.plan = plan; planOpen = true; persist(); }
+  } catch(e){
+    if (e?.code !== 'cancelled') planErr = errCopy(e).replace(/Add the food by hand below\.|Type what you ate instead\.|try typing what you ate instead\./i, '').trim() || 'Could not make a plan right now.';
+  } finally { planBusy = false; render(); }
+}
+// Turn the answer into a plan: drop unwanted foods, pin meal times to the person's real routine.
+function buildPlan(res, R, flags, eaten){
+  const raw = Array.isArray(res?.meals) ? res.meals.slice(0, 8) : [];
+  const meals = [], used = new Set();
+  let dropped = 0;
+  for (const m of raw){
+    let time = /^\d{1,2}:\d\d$/.test(String(m?.time || '').trim()) ? String(m.time).trim().padStart(5, '0') : '';
+    const label = MEALS.includes(m?.label) ? m.label : time ? labelFor(time) : 'Snack';
+    // Snap to the nearest usual slot with the same name (within 2 hours).
+    const slot = R.slots.filter(s => s.label === label && !used.has(s) && (!time || Math.abs(toMin(s.time) - toMin(time)) <= 120)).sort((a, b) => Math.abs(toMin(a.time) - toMin(time || a.time)) - Math.abs(toMin(b.time) - toMin(time || b.time)))[0];
+    if (slot){ time = slot.time; used.add(slot); }
+    if (!time) time = MEAL_TIME[label];
+    const items = (Array.isArray(m?.items) ? m.items : []).slice(0, 10).map(cleanPlanItem).filter(it => { const bad = planBlocked(it.name, flags); if (bad) dropped++; return !bad; });
+    if (items.length) meals.push({ label, time, why: String(m?.why || '').slice(0, 200), logged: false, items });
+  }
+  if (!meals.length) return null;
+  meals.sort((a, b) => a.time.localeCompare(b.time));
+  return { date: todayKey(), made: nowHM(), note: typeof res?.note === 'string' ? res.note.slice(0, 240) : '', meals, dropped };
+}
+function planTotals(p, onlyOpen){ const t = sumItems(p.meals.filter(m => !onlyOpen || !m.logged).flatMap(m => m.items.map(i => ({ ...i, qty: 1 })))); t.sug = p.meals.filter(m => !onlyOpen || !m.logged).reduce((s, m) => s + m.items.reduce((a, i) => a + (i.sug || 0), 0), 0); return t; }
+function planCard(){
+  const p = S.plan && S.plan.date === todayKey() ? S.plan : null;
+  if (!p && !aiReady() && aiState !== 'loading') return '';
+  if (planBusy) return `<section class="card thinking plan" aria-live="polite"><span class="spinner" aria-hidden="true"></span><div style="flex:1"><b>Planning your day…</b><div class="muted small">Using your usual times, reports and likes</div></div><button class="btn" data-act="planStop">Stop</button></section>`;
+  const err = planErr ? `<div class="alert warn" role="alert"><span>${esc(planErr)}</span>${aiReady() ? '<div class="row" style="margin-top:6px"><button class="btn" data-act="planMake">Try again</button></div>' : ''}</div>` : '';
+  if (!p) return `<section class="plan-row">${err}<button class="planbtn" data-act="planMake" ${aiReady() ? '' : 'disabled'}><span class="pico" aria-hidden="true">✨</span><span style="flex:1;text-align:left"><b>Plan today's meals</b><small>Built around your usual times, reports and the foods you like</small></span><span class="chev" aria-hidden="true">›</span></button></section>`;
+  const T = goals(todayKey()), eat = dayTotals(todayKey()), open = planTotals(p, true), all = planTotals(p, false), lab = labFacts(), sugCap = planLimits(T, lab.flags).sug;
+  const kcal = fmt(all.cal), n = p.meals.length;
+  const head = `<button class="plan-head" data-act="planToggle" aria-expanded="${planOpen}" aria-controls="planBody"><span class="pico" aria-hidden="true">✨</span><span style="flex:1;text-align:left;min-width:0"><b>Today's plan</b><small>${n} meal${n === 1 ? '' : 's'} · ${kcal} kcal${p.meals.some(m => m.logged) ? ` · ${p.meals.filter(m => m.logged).length} logged` : ''}</small></span><span class="chev ${planOpen ? 'up' : ''}" aria-hidden="true">›</span></button>`;
+  if (!planOpen) return `<section class="card plan">${err}${head}</section>`;
+  // Eaten so far + meals still to come, against today's limits.
+  const after = {}; for (const x of NUTS) after[x.k] = eat[x.k] + open[x.k];
+  const tile = (label, v, max, unit, kind) => { const cls = kind === 'goal' ? (max && v > max * 1.15 ? 'warn' : 'good') : v > max ? 'bad' : v >= .9 * max ? 'warn' : 'good'; return `<div class="ptile ${cls}"><b class="num">${fmt(v)}</b><span>${label} / ${max ? fmt(max) : '?'}${unit}</span></div>`; };
+  const tiles = [tile('kcal', after.cal, T.cal?.target, '', 'goal'), tile('protein', after.pro, T.pro?.max, ' g', 'limit'), tile('sodium', after.na, T.na.max, ' mg', 'limit'), tile('potassium', after.pot, T.pot.max, ' mg', 'limit'), tile('phosphorus', after.phos, T.phos.max, ' mg', 'limit'), tile('sugar', all.sug, sugCap, ' g', 'limit')].join('');
+  const meals = p.meals.map((m, mi) => {
+    const t = sumItems(m.items.map(i => ({ ...i, qty: 1 })));
+    return `<div class="pmeal ${m.logged ? 'done' : ''}"><div class="mealhead"><div><b>${esc(m.label)}</b> <span class="muted small num">${esc(fmtTime(m.time))}</span></div>${m.logged ? '<span class="chip good">Logged</span>' : `<button class="btn small-btn" data-act="planLog" data-i="${mi}">Log this meal</button>`}</div>
+      ${m.why ? `<p class="muted small" style="margin:2px 0 6px">${esc(m.why)}</p>` : ''}
+      <ul class="pitems">${m.items.map((it, ii) => `<li><div style="flex:1;min-width:0"><span>${esc(it.name)}</span>${it.portion ? ` <span class="muted small">${esc(it.portion)}</span>` : ''}<div class="muted small num">${fmt(it.base.cal)} kcal · Pro ${fmt(it.base.pro)}g · Na ${fmt(it.base.na)} · K ${fmt(it.base.pot)} · Sugar ${fmt(it.sug)}g</div></div>${m.logged ? '' : `<button class="rmbtn" data-act="planNo" data-i="${mi}" data-j="${ii}" aria-label="I don't like ${esc(it.name)}">👎 Don't like</button>`}</li>`).join('')}</ul>
+      ${m.items.length > 1 ? `<div class="mini">${miniFromTotals(t)}</div>` : ''}</div>`;
+  }).join('');
+  return `<section class="card plan stack" style="gap:12px">${err}${head}
+    <div id="planBody" class="stack" style="gap:12px">
+      ${p.note ? `<p class="small" style="margin:0">${esc(p.note)}</p>` : ''}
+      <div><div class="muted small" style="font-weight:700;margin-bottom:6px">${eat.n ? 'Eaten so far + this plan' : 'If you eat this plan'}</div><div class="ptiles">${tiles}</div></div>
+      ${meals}
+      <div class="row" style="justify-content:space-between"><span class="muted small">Made at ${esc(fmtTime(p.made || '08:00'))}</span><button class="btn" data-act="planMake" ${aiReady() ? '' : 'disabled'}>↻ New plan</button></div>
+    </div></section>`;
+}
+function planLog(mi){
+  const m = S.plan?.meals[mi]; if (!m) return;
+  if (draft) closeDraft();
+  viewDate = todayKey();
+  openDraft({ date: todayKey(), label: m.label, labelSet: true, planIdx: mi,
+    items: m.items.map(it => ({ id: uid(), src: 'plan', qty: 1, open: false, name: it.name, portion: it.portion, note: '', base: { ...it.base } })) });
+}
+// "Fresh guava slices" → "guava": drop cooking words and anything after "with", so the food itself is blocked.
+const FOOD_FLUFF = /\b(fresh|freshly|sliced|slices?|chopped|diced|cooked|boiled|roasted|toasted|steamed|fried|grilled|baked|thin|thick|plain|simple|light|homemade|home made|home style|unsalted|low salt|low fat|lowfat|no salt|small|medium|large|bowl|cup|glass|piece|pieces|of|a|an|the|some|healthy|iron fortified|fortified|ghee|oil)\b/g;
+const dislikeName = n => { const base = dislikeKey(String(n).split(/\bwith\b|,|\+|&|\band\b/i)[0]); return base.replace(FOOD_FLUFF, ' ').replace(/\s+/g, ' ').trim() || base; };
+function planNo(mi, ii){
+  const m = S.plan?.meals[mi], it = m?.items[ii]; if (!it) return;
+  const k = dislikeName(it.name);
+  if (k && !S.dislikes.includes(k)){ S.dislikes.push(k); S.dislikes = S.dislikes.slice(-80); }
+  m.items.splice(ii, 1);
+  if (!m.items.length) S.plan.meals.splice(mi, 1);
+  if (!S.plan.meals.length) S.plan = null;
+  persist(); render();
+  toast(`Got it. We won't suggest ${k || it.name} again.`);
+}
+function dislikesUI(){
+  return `<div class="field" style="margin-top:4px"><span style="font-weight:700;font-size:.92rem">Foods you don't like</span>
+    ${S.dislikes.length ? `<div class="chips">${S.dislikes.map((d, i) => `<span class="dchip">${esc(d)}<button data-act="unDislike" data-i="${i}" aria-label="Remove ${esc(d)}">✕</button></span>`).join('')}</div>` : '<p class="muted small" style="margin:0">None yet. Tap 👎 on any food in a plan, or add one here.</p>'}
+    <form class="inline-in" data-form="dislike"><label class="vh" for="dis-in">Add a food you don't like</label><input id="dis-in" type="text" maxlength="40" placeholder="e.g. karela"><button class="btn">Add</button></form></div>`;
 }
 
 /* ---------- onboarding (once, until height, age and country are known) ---------- */
@@ -2002,9 +2228,10 @@ function maybeOnb(){
   if (!P.birthYear) steps.push('age');
   if (!P.country) steps.push('country');
   if (!P.salt) steps.push('salt');
+  if (!P.likes) steps.push('likes');
   const repAge = [...S.reports].sort((a,b) => b.date.localeCompare(a.date)).find(r => r.age);
   const prefillAge = repAge ? repAge.age + (new Date().getFullYear() - Number(repAge.date.slice(0,4))) : '';
-  onb = { steps, i: 0, err: '', v: { name: P.name || '', unit: 'ft', cm: P.heightCm || '', ft: '', inch: '', age: prefillAge, country: P.country || '', salt: P.salt || '' } };
+  onb = { steps, i: 0, err: '', v: { likes: P.likes || '', name: P.name || '', unit: 'ft', cm: P.heightCm || '', ft: '', inch: '', age: prefillAge, country: P.country || '', salt: P.salt || '' } };
   $('#onb').hidden = false; document.body.style.overflow = 'hidden';
   renderOnb();
 }
@@ -2026,12 +2253,14 @@ function renderOnb(){
     <div class="onb-row"><label class="vh" for="onb-in">Age in years</label><input id="onb-in" class="onb-big" type="number" inputmode="numeric" data-onb="age" min="10" max="110" value="${esc(v.age)}" placeholder="55"><span class="unit">years</span></div>`;
   else if (st === 'country') body = `<h1>Which country are you from?</h1>${intro}<p class="lead">So the food reader knows the dishes and portion sizes you eat.</p>
     <label class="vh" for="onb-in">Country</label><select id="onb-in" class="onb-big" data-onb="country"><option value="" ${v.country ? '' : 'selected'}>Choose your country</option>${COUNTRIES.map(c => `<option ${v.country === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`;
+  else if (st === 'likes') body = `<h1>What do you enjoy eating?</h1>${intro}<p class="lead">Write as much or as little as you like. We use it to plan meals you'll actually want. You can skip this.</p>
+    <label class="vh" for="onb-in">Foods you enjoy</label><textarea id="onb-in" data-onb="likes" rows="5" maxlength="600" placeholder="e.g. poha, idli, dal chawal, lauki, paneer, roti with sabzi, masala chai">${esc(v.likes)}</textarea>`;
   else body = `<h1>Generally, how salty is the food cooked at home?</h1>${intro}<p class="lead">We use this to estimate sodium in home-cooked meals.</p>
     <div class="stack" role="radiogroup" aria-label="Salt in home food" style="gap:10px">${SALT.map(x => `<label class="card row" style="gap:12px;align-items:center;cursor:pointer;padding:14px 16px;${v.salt === x.k ? 'outline:2px solid var(--accent)' : ''}"><input type="radio" name="onbSalt" data-onb="salt" value="${x.k}" ${v.salt === x.k ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--accent)"><span><b>${x.label}</b><br><span class="muted small">${x.sub}</span></span></label>`).join('')}</div>`;
   $('#onbPanel').innerHTML = `<div class="onb-top"><div class="onb-dots" aria-label="Step ${onb.i + 1} of ${onb.steps.length}">${dots}</div><button type="button" class="linkbtn" data-act="onbLater">Later</button></div>
     <form class="stack" data-form="onb" style="gap:16px;flex:1">${body}
       ${onb.err ? `<div class="alert warn" role="alert">${esc(onb.err)}</div>` : ''}
-      <div class="onb-foot">${first ? '' : '<button type="button" class="btn" data-act="onbBack">Back</button>'}<button class="btn primary">${st === 'name' && !v.name.trim() ? 'Skip' : last ? 'Done' : 'Next'}</button></div>
+      <div class="onb-foot">${first ? '' : '<button type="button" class="btn" data-act="onbBack">Back</button>'}<button class="btn primary">${(st === 'name' && !v.name.trim()) || (st === 'likes' && !v.likes.trim()) ? 'Skip' : last ? 'Done' : 'Next'}</button></div>
     </form>`;
   if (st !== 'salt') setTimeout(() => $('#onb-in')?.focus(), 30);
 }
@@ -2050,6 +2279,7 @@ function onbNext(){
     P.birthYear = new Date().getFullYear() - Math.round(a);
   }
   if (st === 'country'){ if (!v.country){ onb.err = 'Choose your country.'; renderOnb(); return; } P.country = v.country; }
+  if (st === 'likes') P.likes = v.likes;
   if (st === 'salt'){ if (!v.salt){ onb.err = 'Choose the one closest to your cooking.'; renderOnb(); return; } P.salt = v.salt; }
   S.profile = cleanProfile(P); persist();
   if (onb.i < onb.steps.length - 1){ onb.i++; renderOnb(); return; }
@@ -2081,6 +2311,12 @@ document.addEventListener('click', async e => {
   const a = b.dataset.act, i = Number(b.dataset.i);
   switch (a){
     case 'onbLater': closeOnb(); break;
+    case 'planMake': makePlan(); break;
+    case 'planStop': planCtl?.abort(); break;
+    case 'planToggle': planOpen = !planOpen; render(); break;
+    case 'planLog': planLog(i); break;
+    case 'planNo': planNo(i, Number(b.dataset.j)); break;
+    case 'unDislike': S.dislikes.splice(i, 1); persist(); render(); break;
     case 'shareRecap': shareRecap(b.dataset.s); break;
     case 'recapSeen': S.recapSeen = b.dataset.s; persist(); render(); break;
     case 'recapOpen': recapOpen = true; render(); break;
@@ -2130,7 +2366,7 @@ document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'noteIn' && draft){ draft.note = t.value; return; }
   if (t.id === 'eatIn'){ mainNote = t.value; return; }
-  if (onb && t.dataset.onb){ onb.v[t.dataset.onb] = t.value; if (t.dataset.onb === 'name'){ const btn = $('#onbPanel .onb-foot .primary'); if (btn && onb.steps[onb.i] === 'name') btn.textContent = t.value.trim() ? (onb.i === onb.steps.length - 1 ? 'Done' : 'Next') : 'Skip'; } if (t.dataset.onb === 'salt') renderOnb(); return; }
+  if (onb && t.dataset.onb){ onb.v[t.dataset.onb] = t.value; if (t.dataset.onb === 'name' || t.dataset.onb === 'likes'){ const btn = $('#onbPanel .onb-foot .primary'); if (btn && onb.steps[onb.i] === t.dataset.onb) btn.textContent = t.value.trim() ? (onb.i === onb.steps.length - 1 ? 'Done' : 'Next') : 'Skip'; } if (t.dataset.onb === 'salt') renderOnb(); return; }
   if (t.dataset.prof){ setProfile(t.dataset.prof, t.value); return; }
   if (t.id === 'mealTime' && draft){
     if (/^\d\d:\d\d$/.test(t.value)){ draft.time = t.value; draft.timeSet = true;
@@ -2163,6 +2399,7 @@ document.addEventListener('toggle', e => { const d = e.target; if (draft && d.ta
 document.addEventListener('submit', e => {
   const f = e.target;
   if (f.dataset.form === 'onb'){ e.preventDefault(); if (onb) onbNext(); return; }
+  if (f.dataset.form === 'dislike'){ e.preventDefault(); const k = dislikeKey($('#dis-in')?.value); if (k && !S.dislikes.includes(k)){ S.dislikes.push(k); S.dislikes = S.dislikes.slice(-80); persist(); } render(); setTimeout(() => $('#dis-in')?.focus(), 30); return; }
   if (f.dataset.form === 'eat'){
     e.preventDefault();
     const text = mainNote.trim();
