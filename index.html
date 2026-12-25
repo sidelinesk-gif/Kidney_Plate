@@ -833,7 +833,7 @@ function buildPrompt(hasPhoto, note){
       ? 'Estimate the portion actually served, using Indian household measures (katori, roti/chapati count, cup, glass, piece, tablespoon) plus approximate grams.'
       : `Estimate the portion actually served, using household measures common in ${country()} (bowl, cup, glass, piece, slice, tablespoon) plus approximate grams. Expect home food typical of ${country()}, but name whatever is actually there.`,
     'For each item give nutrients for THAT portion: calories (kcal), protein (g), sodium (mg), potassium (mg), phosphorus (mg), magnesium (mg). Include salt in cooked dishes, and count pickles, papad, chutney, salty snacks or salted drinks if present.' + (country() === 'India' ? ' Use Indian food composition values (IFCT) where you know them.' : ` Use food composition values for ${country()} where you know them.`),
-    'Reply with only JSON in exactly this shape:',
+    'Reply with only minified JSON in exactly this shape:',
     '{"items":[{"name":"Toor dal","portion":"1 katori (about 150 g)","calories":160,"protein_g":9,"sodium_mg":350,"potassium_mg":380,"phosphorus_mg":160,"magnesium_mg":45,"note":""}],"confidence":"medium","kidney_tip":"One short, practical sentence for a CKD 3b patient about this meal."}',
     '"note" is a few words only when an item is uncertain or a big kidney concern (for example "high potassium" or "very salty"). "confidence" is low, medium or high.',
     hasPhoto ? 'If there is no food in the photo, reply {"items":[],"confidence":"low","kidney_tip":"No food found in this photo."}' : ''
@@ -852,10 +852,13 @@ function cleanAiItems(res){
 }
 function errCopy(e){
   if (aiReason === 'relay') switch (e?.code){
-    case 'rate_limited': return 'The food reader is busy right now. Wait a minute and tap "Try again".';
+    case 'rate_limited': return e.daily ? "Today's free limit for the food reader is used up. It resets once a day. Foods you have saved before still work." : 'Too many requests in one minute. Wait a minute and tap "Try again".';
+    case 'offline': return 'Your phone is offline. Connect to the internet and tap "Try again".';
+    case 'overloaded': case 'slow': return 'The food reader (Google Gemini) is overloaded right now. This is not your internet. Tap "Try again" in a minute.';
     case 'refused': return 'This one could not be read. Try typing what you ate instead.';
     case 'invalid_json': return 'The answer came back unreadable. Tap "Try again".';
-    default: return 'Could not reach the food reader. Check your internet connection and tap "Try again".';
+    case 'dropped': return 'The connection dropped before the answer arrived. Tap "Try again".';
+    default: return 'The food reader had a problem. This is not your internet. Tap "Try again".';
   }
   switch (e?.code){
     case 'not_granted': aiState = 'blocked'; return 'Claude is switched off for this page. Use "Turn on" on the main screen, or add the food by hand below.';
@@ -863,7 +866,7 @@ function errCopy(e){
     case 'not_declared': case 'capability_disabled': case 'capability_removed':
       aiState = 'absent'; aiReason = 'call-' + e.code; return 'Claude cannot run in this view. Add the food by hand below.';
     case 'images_unavailable': canImages = false; return 'Photos cannot be read here. Type what you ate instead.';
-    case 'rate_limited': return 'Claude is busy, or the daily usage limit on your Claude account is reached. Wait a while and try again.';
+    case 'rate_limited': return e.reason === 'usage_limit' ? 'Your Claude account has reached its usage limit. This will work again when the limit resets.' : 'Too many requests at once. Close any other open copy of this app, wait a minute, then try again.';
     case 'session_expired': return 'You have been signed out of Claude. Sign in again, then try again.';
     case 'image_rejected': return 'That photo could not be read. Try a different photo.';
     case 'invalid_json': case 'empty_completion': return 'The answer came back unreadable. Tap "Try again".';
@@ -1940,6 +1943,7 @@ function renderSheet(){
     ${d.busy ? `<div class="card thinking"><span class="spinner" aria-hidden="true"></span><div style="flex:1"><b>Working it out…</b></div><button class="btn" data-act="stop">Stop</button></div>` : ''}
     ${d.err ? `<div class="alert warn" role="alert"><span>${esc(d.err)}</span>${retry ? `<div class="row" style="margin-top:6px">${retry}</div>` : ''}</div>` : ''}
     ${d.tip ? `<div class="tip"><b>Kidney tip:</b> ${esc(d.tip)}</div>` : ''}
+    ${d.savedN && !d.busy ? '<div class="row" style="gap:10px"><p class="muted small" style="flex:1;min-width:0;margin:0">Numbers filled in from your saved foods.</p><button class="linkbtn small" data-act="analyzeAgain">Look up again</button></div>' : ''}
     ${d.items.length ? `<div class="stack" style="gap:10px">
       ${d.confidence === 'low' ? '<p class="muted small"><b>Rough guess.</b></p>' : ''}
       ${d.items.map((it, i) => `
@@ -1968,30 +1972,87 @@ function refreshImpact(){
   const im = $('#impact'); if (im) im.innerHTML = plateImpact();
   document.querySelectorAll('[data-mini]').forEach(el => { const it = draft.items[+el.dataset.mini]; if (it) el.textContent = miniText(it); });
 }
-async function analyze(){
+/* ---------- saved foods: anything looked up once is reused without asking again ----------
+   One entry per typed food ("roti"), with its count, so "3 roti" is worked out from "2 roti". */
+const FOOD_KEY = 'kidneyPlate.foods.v1', FOOD_MAX = 400;
+let foods = (() => { try { const o = JSON.parse(localStorage.getItem(FOOD_KEY)); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch(e){ return {}; } })();
+function foodsSave(){
+  const ks = Object.keys(foods); if (ks.length > FOOD_MAX) ks.sort((a, b) => (foods[a].t || 0) - (foods[b].t || 0)).slice(0, ks.length - FOOD_MAX).forEach(k => delete foods[k]);
+  try { localStorage.setItem(FOOD_KEY, JSON.stringify(foods)); } catch(e){}
+}
+const foodNorm = s => s.toLowerCase().replace(/[^a-z0-9.\/½¼¾\u0900-\u097f ]+/g, ' ').replace(/\b(i|ate|had|have|some|of|for|today|breakfast|lunch|dinner|snack)\b/g, ' ').replace(/\s+/g, ' ').trim();
+// "2 rotis" → { q:2, k:"…|roti" }. No number → its own entry, because the usual count is not known.
+function foodPart(text){
+  const t = foodNorm(text), m = t.match(/^(\d+\/\d+|\d+(?:\.\d+)?|[½¼¾]|[a-z]+)\s+(.+)$/);
+  let q = null, name = t;
+  if (m){ const x = m[1], v = { '½':.5, '¼':.25, '¾':.75 }[x] ?? (/^\d+\/\d+$/.test(x) ? x.split('/')[0] / x.split('/')[1] : /^\d/.test(x) ? Number(x) : NUMW[x]); if (v > 0 && Number.isFinite(v)){ q = v; name = m[2]; } }
+  name = name.split(' ').map(w => w.length > 3 && !/ss$/.test(w) ? w.replace(/s$/, '') : w).join(' ');
+  return { text: text.trim(), q, k: `${country()}|${saltLevel()}|${q == null ? '~' : ''}${name}` };
+}
+// Eating out, or words that apply to the whole meal, change every item: keep such a note in one piece.
+function foodParts(note){
+  if (OUTSIDE_RE.test(note) || /\b(all|both|everything|each|shared?|same|them|it)\b/i.test(note)) return [foodPart(note)];
+  const seen = new Set();
+  return note.split(/,(?!\d)|\+|\n|;|\band\b|\baur\b|&/i).map(foodPart).filter(p => p.k.split('|')[2].replace('~', '') && !seen.has(p.k) && seen.add(p.k));
+}
+function foodGet(p){
+  const e = foods[p.k]; if (!e || !Array.isArray(e.i) || !e.i.length) return null;
+  const r = p.q && e.q ? p.q / e.q : 1; if (r < .2 || r > 5) return null;
+  e.t = Date.now();
+  const x = v => v == null ? null : Math.round(v * r * 10) / 10;
+  return e.i.map(([name, portion, note, cal, pro, na, pot, phos, mg]) => ({ id: uid(), src:'ai', saved: true, qty:1, open:false, name: String(name), note: String(note || ''),
+    portion: r === 1 ? String(portion) : e.i.length === 1 ? p.text.slice(0, 80) : `${Math.round(r * 100) / 100} × ${portion}`.slice(0, 80),
+    base: { cal: x(cal) || 0, pro: x(pro) || 0, na: x(na) || 0, pot: x(pot) || 0, phos: x(phos) || 0, mg: mgVal(x(mg)) }, ...(e.i.length === 1 ? { ck: { k: p.k, q: p.q } } : {}) }));
+}
+function foodPut(p, items){
+  if (!items.length) return;
+  foods[p.k] = { q: p.q, t: Date.now(), i: items.map(it => [it.name, it.portion, it.note || '', it.base.cal, it.base.pro, it.base.na, it.base.pot, it.base.phos, it.base.mg]) };
+  if (items.length === 1) items[0].ck = { k: p.k, q: p.q };
+}
+// Numbers the person corrected by hand become the saved ones.
+function foodLearn(items){
+  let n = 0; for (const it of items) if (it.ck && it.manual && it.name.trim()){ foodPut(it.ck, [it]); n++; }
+  if (n) foodsSave();
+}
+async function analyze(again){
   if (!draft || !sample) return;
   const d = draft, note = d.note.trim();
   if (!d.photoBlob && !note){ d.err = 'Type what you ate first, for example "2 rotis and 1 katori dal".'; renderSheet(); return; }
   ctl?.abort(); ctl = new AbortController();
-  d.busy = true; d.err = ''; renderSheet();
+  const kept = d.items.filter(i => i.src !== 'ai' || i.manual), keptNames = new Set(kept.map(i => i.name.trim().toLowerCase()));
+  const show = xs => { d.items = kept.concat(xs.filter(i => !keptNames.has(i.name.trim().toLowerCase()))); };
+  // Saved foods first; Gemini is asked only about the rest.
+  const photo = !!(d.photoBlob && canImages), parts = photo ? [] : foodParts(note), hits = new Map();
+  if (!again) parts.forEach((p, i) => { const h = foodGet(p); if (h) hits.set(i, h); });
+  const miss = parts.map((p, i) => i).filter(i => !hits.has(i)), ask = miss.length === parts.length ? note : miss.map(i => parts[i].text).join(', ');
+  d.err = ''; d.tip = ''; d.confidence = ''; d.savedN = hits.size;
+  if (hits.size) show([...hits.values()].flat());
+  if (parts.length && !miss.length){ d.busy = false; foodsSave(); renderSheet(); return; }
+  d.busy = true; renderSheet();
   try {
     const opts = { signal: ctl.signal };
-    if (d.photoBlob && canImages) opts.images = [d.photoBlob];
-    const res = await sample.json(buildPrompt(!!opts.images, note), opts);
+    if (photo) opts.images = [d.photoBlob];
+    const many = miss.length > 1;
+    const res = await sample.json(buildPrompt(photo, ask) + (many ? `\nThe foods, numbered: ${miss.map((i, n) => `${n + 1}) ${parts[i].text}`).join(' ')}. Add "part": that number to every item.` : ''), opts);
     const items = cleanAiItems(res);
-    const kept = d.items.filter(i => i.src !== 'ai' || i.manual), keptNames = new Set(kept.map(i => i.name.trim().toLowerCase()));
-    d.items = kept.concat(items.filter(i => !keptNames.has(i.name.trim().toLowerCase())));
+    if (items.length && !photo && res?.confidence !== 'low'){
+      const raw = res.items.slice(0, 15).filter(x => x && typeof x === 'object'), by = miss.map((i, n) => items.filter((_, j) => !many || Number(raw[j].part) === n + 1));
+      // Save only when every food got its own answer; otherwise the split was not reliable.
+      if (by.every(x => x.length) && by.reduce((a, x) => a + x.length, 0) === items.length){ miss.forEach((i, n) => foodPut(parts[i], by[n])); foodsSave(); }
+    }
+    show([...hits.values()].flat().concat(items));
     d.tip = typeof res?.kidney_tip === 'string' ? res.kidney_tip.slice(0, 300) : '';
     d.confidence = String(res?.confidence || '');
     if (!items.length) d.err = d.photoBlob ? 'No food was found in this photo. Try a clearer photo from above, or type what you ate.' : 'Could not work out any food from that. Try naming each item and how much.';
   } catch(e){
     if (e?.code !== 'cancelled'){
-      const backup = note && !d.items.length ? matchFoods(note) : null;
+      const backup = !photo && ask && !kept.length ? matchFoods(ask) : null;
       if (backup?.found.length){
-        d.items.push(...backup.found);
-        for (const mname of backup.missed){ const it = blankItem(); it.name = mname.slice(0, 80); it.note = 'Not in the food list. Add numbers if you know them.'; d.items.push(it); }
+        // Marked 'ai' so that "Try again" replaces them.
+        d.items.push(...backup.found.map(x => ({ ...x, src: 'ai' })));
+        for (const mname of backup.missed){ const it = blankItem(); it.src = 'ai'; it.name = mname.slice(0, 80); it.note = 'Not in the food list. Add numbers if you know them.'; d.items.push(it); }
         d.confidence = 'low';
-        d.tip = 'The food reader could not be reached, so these numbers come from the built-in food list.';
+        d.err = errCopy(e) + ' For now, these numbers come from the built-in food list.';
       } else d.err = errCopy(e);
     }
   } finally {
@@ -2010,10 +2071,13 @@ async function relookup(it){
   const setStat = txt => { it.stat = txt; const el = document.querySelector(`[data-stat="${it.id}"]`); if (el){ el.textContent = txt; el.hidden = !txt; } };
   setStat('Updating numbers…');
   let found = null, portion = '', note = '';
-  if (aiReady() && sample){
+  delete it.ck;
+  const fp = foodPart(name), had = foodGet(fp);
+  if (had || (aiReady() && sample)){
     try {
-      const res = await sample.json(buildPrompt(false, name) + '\nThis is ONE item the person renamed in their meal; if you list several parts, they will be added together.', {});
-      const xs = cleanAiItems(res);
+      const res = had ? null : await sample.json(buildPrompt(false, name) + '\nThis is ONE item the person renamed in their meal; if you list several parts, they will be added together.', {});
+      const xs = had || cleanAiItems(res);
+      if (!had && xs.length && res?.confidence !== 'low'){ foodPut(fp, xs); foodsSave(); }
       if (xs.length){
         found = { cal:0, pro:0, na:0, pot:0, phos:0, mg:0 };
         for (const x of xs) for (const k in found) found[k] = found[k] == null || x.base[k] == null ? null : found[k] + x.base[k];
@@ -2053,6 +2117,7 @@ function saveMeal(){
   const d = draft; if (!d || !d.items.length) return;
   const time = /^\d\d:\d\d$/.test(d.time || '') ? d.time : (d.date === todayKey() ? nowHM() : MEAL_TIME[d.label]);
   const items = d.items.map(it => cleanStoredItem(it));
+  foodLearn(d.items);
   if (d.editId){
     const m = S.meals.find(x => x.id === d.editId);
     if (m){ m.label = d.label; m.time = time; m.items = items; }
@@ -2238,7 +2303,7 @@ function planPrompt(ctx){
     ...rules.map(r => '- ' + r),
     T.mg.limit ? '- Blood magnesium is high: avoid nuts, seeds, spinach, big dal portions and magnesium-rich foods.' : '- Magnesium is a soft goal: never go over the potassium or phosphorus limit to reach it.',
     '- Give nutrients for each item for its portion. Keep the day total inside every limit.',
-    'Reply with only JSON in exactly this shape:',
+    'Reply with only minified JSON in exactly this shape:',
     '{"meals":[{"label":"Breakfast","time":"08:15","items":[{"name":"Vegetable poha","portion":"1 plate (150 g)","calories":250,"protein_g":5,"sodium_mg":180,"potassium_mg":160,"phosphorus_mg":90,"magnesium_mg":20,"sugar_g":2}],"why":"Under 10 words: why this meal suits them"}],"note":"One short sentence on what today\'s plan focuses on and why."}',
     '"label" is one of Breakfast, Lunch, Snack, Dinner. "time" is 24-hour HH:MM.'
   ].filter(Boolean).join('\n');
@@ -2456,13 +2521,14 @@ document.addEventListener('click', async e => {
     case 'tnut': trendNut = b.dataset.k; render(); break;
     case 'wrange': weightDays = Number(b.dataset.d); render(); break;
     case 'backup': doBackup(); break;
-    case 'wipe': if (arm('wipe', b, 'Tap again to delete everything')){ S = fresh(); persist(); render(); toast('All data deleted'); } break;
+    case 'wipe': if (arm('wipe', b, 'Tap again to delete everything')){ S = fresh(); foods = {}; try { localStorage.removeItem(FOOD_KEY); } catch(e){} persist(); render(); toast('All data deleted'); } break;
     case 'restoreYes': if (pendingRestore){ S = pendingRestore; pendingRestore = null; persist(); render(); toast('Backup restored'); fillMg(); } break;
     case 'restoreNo': pendingRestore = null; render(); break;
     // sheet
-    case 'closeSheet': closeDraft(); break;
+    case 'closeSheet': if (draft && !draft.editId && !draft.items.length && draft.note.trim() && !mainNote.trim()) mainNote = draft.note; closeDraft(); render(); break;   // unread text goes back in the box
     case 'stop': ctl?.abort(); break;
     case 'analyze': analyze(); break;
+    case 'analyzeAgain': analyze(true); break;
     case 'addBlank': draft.items.push(blankItem()); renderSheet(); break;
     case 'rmItem': draft.items.splice(i, 1); renderSheet(); break;
     case 'qty': { const it = draft.items[i]; const idx = QTY.indexOf(it.qty) + Number(b.dataset.d); if (idx >= 0 && idx < QTY.length){ it.qty = QTY[idx]; renderSheet(); } break; }
@@ -2607,18 +2673,31 @@ $('#restoreIn').addEventListener('change', async e => {
 /* ---------- AI relay for the home-screen version (Gemini via our server) ---------- */
 function blobToB64(b){ return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(new Error('read')); r.readAsDataURL(b); }); }
 function relaySample(url){
+  const shown = signal => document.visibilityState === 'visible' ? null : new Promise(res => { const go = () => { if (document.visibilityState === 'visible' || signal?.aborted){ document.removeEventListener('visibilitychange', go); res(); } }; document.addEventListener('visibilitychange', go); signal?.addEventListener('abort', go); });
+  const once = async (body, signal) => {
+    let r, j;
+    try { r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal }); j = await r.json(); }
+    catch(e){
+      if (signal?.aborted) throw { code: 'cancelled' };
+      if (!r) throw { code: navigator.onLine === false ? 'offline' : 'dropped' };
+      throw { code: e instanceof SyntaxError ? 'unavailable' : 'dropped' };
+    }
+    if (r.status === 429) throw { code: 'rate_limited', daily: !!j.daily };
+    if (j.error === 'refused') throw { code: 'refused' };
+    if (j.error === 'overloaded') throw { code: 'overloaded' };
+    if (j.error === 'timeout') throw { code: 'slow' };
+    if (!r.ok || typeof j.text !== 'string') throw { code: 'unavailable' };
+    return j.text;
+  };
   const call = async (prompt, opts = {}) => {
-    try {
-      const images = await Promise.all((opts.images || []).map(async b => ({ mime: /^image\/(png|webp)$/.test(b.type) ? b.type : 'image/jpeg', data: await blobToB64(b) })));
-      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, images }), signal: opts.signal });
-      const j = await r.json().catch(() => ({}));
-      if (r.status === 429) throw { code: 'rate_limited' };
-      if (j.error === 'refused') throw { code: 'refused' };
-      if (!r.ok || typeof j.text !== 'string') throw { code: 'unavailable' };
-      return j.text;
-    } catch(e){
-      if (e?.name === 'AbortError' || opts.signal?.aborted) throw { code: 'cancelled' };
-      throw e?.code ? e : { code: 'unavailable' };
+    const images = await Promise.all((opts.images || []).map(async b => ({ mime: /^image\/(png|webp)$/.test(b.type) ? b.type : 'image/jpeg', data: await blobToB64(b) })));
+    const body = JSON.stringify({ prompt, images });
+    try { return await once(body, opts.signal); }
+    catch(e){
+      if (e.code !== 'dropped') throw e;
+      // The phone cut the connection (locked, switched app, changed network): ask once more when the app is on screen.
+      await shown(opts.signal); if (opts.signal?.aborted) throw { code: 'cancelled' };
+      return once(body, opts.signal);
     }
   };
   const f = async (p, o) => ({ text: await call(p, o), truncated: false });
