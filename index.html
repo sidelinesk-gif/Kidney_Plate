@@ -637,11 +637,28 @@ function cleanBP(r){
 }
 // Tips must be specific actions, never "see your doctor"-style advice.
 const GENERIC_TIP = /\b(doctor|physician|nephrologist|consult|check-?ups?|healthcare|health care|medical advice|monitor(ing)? (regularly|closely)|stay (healthy|hydrated)|follow (your|a) (diet|plan))\b/i;
-const otherKey = n => 'o:' + String(n).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+// Word order and filler words do not make a different test: "Protein, Urine" = "Urine protein".
+const otherKey = n => 'o:' + String(n).toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\burinary\b/g, 'urine').replace(/\b(serum|levels?|test)\b/g, ' ').trim().split(/\s+/).sort().join(' ');
+// A printed result as a number: "<5", "> 300", "1,204" and "5.3 H" all count.
+const labNum = v => { if (typeof v === 'number') return Number.isFinite(v) ? v : null; const m = String(v ?? '').replace(/,(?=\d{3})/g, '').match(/^\s*[<>≤≥=~]*\s*(\d+(?:\.\d+)?|\.\d+)\s*[*hl]{0,2}\s*$/i); return m ? Number(m[1]) : null; };
 const LAB_NAMES = new Set(LABS.flatMap(L => [L.k, L.label]).concat(['blood urea','bun','serum creatinine','s creatinine','hemoglobin','haemoglobin','hb','urea','egfr','uacr','microalbumin','urine microalbumin','albumin creatinine ratio','acr','serum albumin','serum potassium','serum sodium','serum calcium','serum phosphorus','serum uric acid','uric acid','hba1c','glycated haemoglobin','glycated hemoglobin']).map(x => otherKey(x).slice(2)));
+const LAB_ALIAS = Object.fromEntries(LABS.flatMap(L => [[L.k, L.k], [L.label, L.k]]).concat([['blood urea','urea'],['bun','bun'],['blood urea nitrogen','bun'],['s creatinine','creatinine'],['hemoglobin','hemoglobin'],['hb','hemoglobin'],['bicarb','bicarbonate'],['phosphate','phosphorus'],['inorganic phosphorus','phosphorus'],['glycated haemoglobin','hba1c'],['glycated hemoglobin','hba1c']]).map(([n, k]) => [otherKey(n), k]));
+// One of the main results listed under another name ("Urine ACR") → { k, value } in the app's unit. null if it is a different test or unit.
+function labFrom(name, value, unit){
+  const n = ' ' + String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + ' ', u = String(unit || '').toLowerCase().replace(/µ|μ/g, 'u').replace(/mcg/g, 'ug').replace(/\s+/g, ''), v = labNum(value);
+  if (!(v > 0) || /24 ?h/.test(n) || /24h|day/.test(u)) return null;
+  const alb = /albumin| alb /.test(n), out = (k, x) => ({ k, value: Math.round(x * 100) / 100 });
+  if (!/protein|pcr/.test(n) && ((alb && / creat/.test(n)) || / u?acr /.test(n))) return /mg\/mmol/.test(u) ? out('uacr', v * 8.84) : !u || /^(mg\/g|ug\/mg|ratio)/.test(u) ? out('uacr', v) : null;
+  if (/microalbumin/.test(n) || (alb && / (urine|urinary) /.test(n)) || (/^ albumin $/.test(n) && u === 'mg/l')) return u === 'mg/dl' ? out('ualb', v * 10) : !u || /^(mg\/l|ug\/ml)$/.test(u) ? out('ualb', v) : null;
+  const k = LAB_ALIAS[otherKey(name)]; if (!k) return null;
+  if (k === 'bun') return !u || u === 'mg/dl' ? out('urea', v * 2.14) : null;
+  if (k === 'creatinine' && u === 'umol/l') return out(k, v / 88.4);
+  const want = LBY[k].unit.toLowerCase();
+  return !u || u.startsWith(want) || (want === 'mmol/l' && u === 'meq/l') || (want === 'g/dl' && u === 'gm/dl') ? out(k, v) : null;
+}
 function cleanOthers(list){
   if (!Array.isArray(list)) return [];
-  const out = [], seen = new Set(), n = v => v === '' || v == null || !Number.isFinite(Number(v)) ? null : Number(v);
+  const out = [], seen = new Set(), n = labNum;
   for (const x of list.slice(0, 60)){
     const name = String(x?.n ?? x?.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 60), v = n(x?.v ?? x?.value);
     if (!name || v == null || v < 0) continue;
@@ -656,8 +673,9 @@ function cleanOthers(list){
 function cleanReport(r){
   if (!r || typeof r !== 'object') return null;
   const values = {};
-  for (const L of LABS){ const x = r.values?.[L.k]; const v = Number(x?.value); if (Number.isFinite(v) && v > 0) values[L.k] = { value: Math.round(v*100)/100, flag: ['high','low','normal'].includes(x?.flag) ? x.flag : '' }; }
-  const others = cleanOthers(r.others);
+  for (const L of LABS){ const x = r.values?.[L.k]; const v = labNum(x?.value); if (v > 0) values[L.k] = { value: Math.round(v*100)/100, flag: ['high','low','normal'].includes(x?.flag) ? x.flag : '' }; }
+  for (const o of Array.isArray(r.others) ? r.others : []){ const m = labFrom(o?.n ?? o?.name, o?.v ?? o?.value, o?.u ?? o?.unit); if (m && !values[m.k]) values[m.k] = { value: m.value, flag: '' }; }
+  const others = cleanOthers((Array.isArray(r.others) ? r.others : []).filter(o => !labFrom(o?.n ?? o?.name, o?.v ?? o?.value, o?.u ?? o?.unit)));
   if (!Object.keys(values).length && !others.length) return null;
   return { id: String(r.id || uid()), others, date: /^\d{4}-\d\d-\d\d$/.test(r.date) ? r.date : todayKey(), lab: String(r.lab || '').slice(0,80),
     age: num(r.age) && r.age < 120 ? Math.round(r.age) : null, sex: ['male','female'].includes(r.sex) ? r.sex : null,
@@ -1634,6 +1652,7 @@ async function pdfToImages(file, max){
     await p.render({ canvasContext: ctx, viewport: vp }).promise;
     const b = await new Promise(r => c.toBlob(r, 'image/jpeg', .88)); if (b) out.push(b);
   }
+  out.cut = doc.numPages > max;
   return out;
 }
 async function onReportFiles(files){
@@ -1643,8 +1662,8 @@ async function onReportFiles(files){
   openReportSheet();
   try {
     for (const f of files){
-      if (rdraft.imgs.length >= MAX_PAGES) break;
-      if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) rdraft.imgs.push(...await pdfToImages(f, MAX_PAGES - rdraft.imgs.length));
+      if (rdraft.imgs.length >= MAX_PAGES){ rdraft.cut = true; break; }
+      if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) { const pg = await pdfToImages(f, MAX_PAGES - rdraft.imgs.length); rdraft.imgs.push(...pg); if (pg.cut) rdraft.cut = true; }
       else rdraft.imgs.push(await prepImage(f));
     }
     rdraft.urls = rdraft.imgs.map(b => URL.createObjectURL(b));
@@ -1662,7 +1681,7 @@ const TIPS_RULE = () => 'tips: 3 to 5 sharp, specific actions (under 20 words ea
 // One report can print results for several dates: previous-result columns, a history table, or several reports in one PDF.
 const HISTORY_PROMPT = () => [
   'history: results printed for OTHER dates (previous-result columns, a history table, or separate reports on other pages). The newest date goes in report_date, values and others; every other date gets its own history entry. Include EVERY printed date, and read each number from that date\'s own column or row.',
-  'In history use the same units and test names as above. Include a test in others if it is out of range on any of the dates. Only use printed numbers: never estimate from a graph, never repeat a value from another date, leave out blanks, and never use the earlier saved results listed in this message.',
+  'In history use the same units and test names as above. Include a test in others if it is out of range on any of the dates. Only use printed numbers: never estimate from a graph, never repeat a value from another date, leave out blanks. If a number is printed with < or >, give just the number. Urine tests often sit in their own section or page: read every date there too, and put albumin/creatinine ratio in uacr and microalbumin in ualb for every date. Never use the earlier saved results listed in this message.',
   `Each date is YYYY-MM-DD, the sample collection date if printed, otherwise the report date. ${/united states|usa/i.test(country()) ? '' : 'Printed dates such as 05/11/26 are day first unless the other dates show otherwise. '}Always copy the date exactly as printed (e.g. "04/05/26") into printed_date for the newest date and into label for each history date. If a history date has no readable day, month or year, use "" for date. history is [] if there is only one date.`
 ].join('\n');
 const HISTORY_SHAPE = '"printed_date":"20/11/2026","history":[{"date":"2026-05-02","label":"02/05/2026","values":{"creatinine":1.9},"others":[{"name":"Vitamin D (25-OH)","value":16,"unit":"ng/mL"}]}]';
@@ -1679,12 +1698,12 @@ function splitDates(replies){
     return good(`${m[3].length === 2 ? '20' + m[3] : m[3]}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`) || good(iso);
   };
   const by = new Map(), meta = { lab: '', age: null, sex: null }; let n = 0;
-  const put = (key, date, label, values, others, main) => {
-    let e = by.get(key); if (!e) by.set(key, e = { date, label, values: {}, others: [], own: new Set() });
+  const put = (key, date, label, values, others, main, src) => {
+    let e = by.get(key); if (!e) by.set(key, e = { date, label, values: {}, others: [], own: new Set(), src: new Set() }); e.src.add(src); if (!e.label) e.label = label;
     if (values && typeof values === 'object') for (const [k, x] of Object.entries(values)){
       const o = x && typeof x === 'object' ? x : { value: x };
       // A date's own report beats the copy of it in a later report's "previous" column.
-      if (LBY[k] && Number(o.value) > 0 && (!e.values[k] || (main && !e.own.has(k)))){ e.values[k] = o; if (main) e.own.add(k); }
+      if (LBY[k] && labNum(o.value) > 0 && (!e.values[k] || (main && !e.own.has(k)))){ e.values[k] = o; if (main) e.own.add(k); }
     }
     if (Array.isArray(others)) e.others = main ? others.concat(e.others) : e.others.concat(others);
   };
@@ -1696,10 +1715,10 @@ function splitDates(replies){
     if (!meta.lab && typeof r.lab === 'string') meta.lab = r.lab;
     if (!meta.age && num(r.age)) meta.age = r.age;
     if (!meta.sex && ['male','female'].includes(r.sex)) meta.sex = r.sex;
-    put(cur || '?', cur, '', r.values, r.others, true);
+    put(cur || '?', cur, String(r.printed_date || '').slice(0, 40), r.values, r.others, true, i);
     for (const h of Array.isArray(r.history) ? r.history.slice(0, 24) : []) if (h && typeof h === 'object'){
       const d = dateOf(h.date, h.label), label = String(h.label || h.date || '').trim().slice(0, 40);
-      put(d || '?' + (label || ++n), d, label, h.values, h.others, false);
+      put(d || '?' + (label || ++n), d, label, h.values, h.others, false, i);
     }
   });
   // Older columns rarely repeat the printed range, so borrow it from the same test on another date.
@@ -1709,12 +1728,48 @@ function splitDates(replies){
   for (const e of by.values()){
     const others = e.others.filter(o => o && typeof o === 'object').map(o => { const m = ref.get(key(o)); return !m || has(o.ref_low) || has(o.ref_high) || (o.unit && m.unit && o.unit !== m.unit) ? o : { ...o, ref_low: m.ref_low, ref_high: m.ref_high, group: o.group || m.group }; });
     const r = cleanReport({ ...meta, date: e.date, values: e.values, others }); if (!r) continue;
-    r.date = e.date; if (!e.date) r.label = e.label; out.push(r);
+    r.date = e.date; r.label = e.label; r.src = e.src; out.push(r);
   }
   out.sort((a, b) => b.date.localeCompare(a.date));
   if (out.length === 1 && !out[0].date) out[0].date = todayKey();
   const top = out[0]; for (const r of out) if (r !== top && r.age && r.date && top.date) r.age = Math.max(1, r.age - (top.date.slice(0, 4) - r.date.slice(0, 4)));
   return out;
+}
+// Tests read for some dates but not for others: [{ k, name, unit, other, at:[reports without it] }]
+function reportGaps(list){
+  const dated = list.filter(r => r.date), m = new Map(); if (dated.length < 2) return [];
+  for (const r of dated){
+    for (const k of Object.keys(r.values)) if (!m.has(k)) m.set(k, { k, name: LBY[k].label, unit: LBY[k].unit });
+    for (const o of r.others || []){ const k = otherKey(o.n); if (String(o.n).trim() && !m.has(k)) m.set(k, { k, name: o.n, unit: o.u, other: o }); }
+  }
+  return [...m.values()].map(t => ({ ...t, at: dated.filter(r => t.other ? !(r.others || []).some(o => otherKey(o.n) === t.k) : !r.values[t.k]) })).filter(t => t.at.length);
+}
+function gapPrompt(tests){
+  return [
+    'These images are pages of one medical lab report with results for several dates. A first reading left the results below blank.',
+    JSON.stringify(tests.map((t, i) => ({ test: i, name: t.name, unit: t.unit, blank: t.at.map((r, j) => ({ d: j, date: r.date, printed: r.label || undefined })) }))),
+    'Find each test\'s own row or section (it may have a slightly different name or be on another page) and read the number printed for exactly that date. Convert to the unit given. If printed with < or >, give just the number.',
+    'Many of these cells may really be empty. If no number is printed for that test on that date, leave it out: never copy a neighbouring date, never estimate or calculate.',
+    'Reply with only minified JSON: {"found":[{"test":0,"d":1,"value":45.2}]}'
+  ].join('\n');
+}
+// One more look at the blanks, on the pages where both the test's date and the test were seen. At most two requests.
+async function fillGaps(d, list, sig){
+  const gaps = reportGaps(list); if (!gaps.length) return;
+  const size = maxImgs, jobs = [];
+  for (let b = 0; b * size < d.imgs.length; b++){
+    const tests = gaps.map(t => ({ ...t, at: t.at.filter(r => r.src?.has(b)) })).filter(t => t.at.length && list.some(r => r.src?.has(b) && (t.other ? r.others.some(o => otherKey(o.n) === t.k) : r.values[t.k])));
+    if (tests.length) jobs.push({ b, tests });
+  }
+  for (const { b, tests } of jobs.slice(0, 2)){
+    d.step = 'Checking the blanks…'; if (rdraft === d) renderReportSheet();
+    let res; try { res = await sample.json(gapPrompt(tests), { images: d.imgs.slice(b * size, (b + 1) * size), signal: sig }); } catch(e){ if (e?.code === 'cancelled') throw e; return; }
+    for (const f of Array.isArray(res?.found) ? res.found : []){
+      const t = tests[f?.test], r = t?.at[f?.d], v = labNum(f?.value); if (!r || !(v > 0)) continue;
+      if (!t.other){ if (!r.values[t.k]) r.values[t.k] = { value: Math.round(v * 100) / 100, flag: '' }; }
+      else if (!r.others.some(o => otherKey(o.n) === t.k)) r.others.push(...cleanOthers([{ ...t.other, v, f: '' }]));
+    }
+  }
 }
 function extractPrompt(from, to, total){
   return [
@@ -1767,7 +1822,7 @@ async function readReport(){
       const res = await sample.json(reportPrompt(), { images: d.imgs, signal: sig });
       const list = splitDates([res]);
       if (!list.length) d.err = typeof res?.summary === 'string' && res.summary ? res.summary : 'No test results were found. Try a clearer photo.';
-      else { const c = cleanReport({ ...list[0], summary: res?.summary, tips: res?.tips }); Object.assign(list[0], { summary: c.summary, tips: c.tips }); d.list = list; d.data = list[0]; }
+      else { const c = cleanReport({ ...list[0], summary: res?.summary, tips: res?.tips }); Object.assign(list[0], { summary: c.summary, tips: c.tips }); await fillGaps(d, list, sig); d.list = list; d.data = list[0]; }
     } else {
       // long report: read pages in batches, merge, then one text call for summary + tips
       const replies = [];
@@ -1780,6 +1835,7 @@ async function readReport(){
       const list = splitDates(replies), r = list[0];
       if (!r) d.err = 'No test results were found. Try clearer photos.';
       else {
+        await fillGaps(d, list, sig);
         d.step = 'Writing your tips…'; if (rdraft === d) renderReportSheet();
         try { const t = await sample.json(tipsPrompt(r.values, r.others), { signal: sig }); const c = cleanReport({ ...r, summary: t?.summary, tips: t?.tips }); if (c) Object.assign(r, { summary: c.summary, tips: c.tips }); }
         catch(e){ if (e?.code === 'cancelled') throw e; }
@@ -1798,6 +1854,7 @@ function closeReport(){
   rdraft = null; $('#rsheet').hidden = true; if (!draft) document.body.style.overflow = '';
 }
 const rDateText = r => r.date ? esc(fmtDate(r.date, { day:'numeric', month:'short', year:'numeric' })) : 'Date missing';
+const gapNote = list => { const g = reportGaps(list); return g.length ? `<p class="muted small" style="margin:0"><b>Blank on some dates:</b> ${g.map(t => `${esc(t.name)} (${t.at.length})`).join(', ')}. Tap a date to type in what is missing.</p>` : ''; };
 const rNewest = list => list.reduce((a, b) => b.date > a.date ? b : a);
 function renderReportSheet(){
   const d = rdraft; if (!d) return;
@@ -1807,11 +1864,12 @@ function renderReportSheet(){
     ${d.urls.length ? `<div class="pages">${d.urls.map((u,i) => `<img src="${u}" alt="Report page ${i+1}">`).join('')}</div>` : ''}
     ${d.busy ? `<div class="card thinking"><span class="spinner" aria-hidden="true"></span><div style="flex:1"><b>${esc(d.step)}</b></div><button class="btn" data-act="rClose">Stop</button></div>` : ''}
     ${d.err ? `<div class="alert warn" role="alert"><span>${esc(d.err)}</span>${d.imgs.length && aiReady() && !d.busy ? '<div class="row" style="margin-top:6px"><button class="btn" data-act="rRetry">Try again</button></div>' : ''}</div>` : ''}
+    ${d.cut && !d.busy ? `<div class="alert warn"><span>Only the first ${MAX_PAGES} pages were read. Upload the remaining pages separately.</span></div>` : ''}
     ${r ? `
-      ${d.list?.length > 1 ? `<div class="stack" style="gap:8px"><h3>${d.list.length} dates found</h3><div class="seg" role="group" aria-label="Dates on this report">${d.list.map((x, i) => `<button type="button" data-act="rDate" data-i="${i}" aria-pressed="${x === r}">${rDateText(x)}</button>`).join('')}</div></div>` : ''}
-      <div class="field"><label for="r-date">Report date</label><input id="r-date" type="date" data-rf="date" value="${r.date}" max="${todayKey()}">${r.label ? `<p class="muted small" style="margin:4px 0 0">Printed on the report as: ${esc(r.label)}</p>` : ''}</div>
+      ${d.list?.length > 1 ? `<div class="stack" style="gap:8px"><h3>${d.list.length} dates found</h3><div class="seg" role="group" aria-label="Dates on this report">${d.list.map((x, i) => `<button type="button" data-act="rDate" data-i="${i}" aria-pressed="${x === r}">${rDateText(x)}</button>`).join('')}</div>${gapNote(d.list)}</div>` : ''}
+      <div class="field"><label for="r-date">Report date</label><input id="r-date" type="date" data-rf="date" value="${r.date}" max="${todayKey()}">${r.label && !r.date ? `<p class="muted small" style="margin:4px 0 0">Printed on the report as: ${esc(r.label)}</p>` : ''}</div>
       ${d.list?.length > 1 && r !== rNewest(d.list) && S.reports.some(x => x.date === r.date) ? '<p class="muted small" style="margin:0">Already saved. Only missing results will be added.</p>' : ''}
-      <div class="card" style="padding:4px 14px">${LABS.filter(L => d.manual || r.values[L.k]).map(L => `<div class="lab"><label for="rv-${L.k}">${L.label} <span class="u">${L.unit}</span></label><input id="rv-${L.k}" type="number" inputmode="decimal" step="any" min="0" data-rv="${L.k}" value="${r.values[L.k]?.value ?? ''}" placeholder="–" style="width:96px;min-height:40px;text-align:right"><span></span></div>`).join('')}</div>
+      <div class="card" style="padding:4px 14px">${LABS.filter(L => d.manual || r.values[L.k] || d.list?.some(x => x.values[L.k])).map(L => `<div class="lab"><label for="rv-${L.k}">${L.label} <span class="u">${L.unit}</span></label><input id="rv-${L.k}" type="number" inputmode="decimal" step="any" min="0" data-rv="${L.k}" value="${r.values[L.k]?.value ?? ''}" placeholder="–" style="width:96px;min-height:40px;text-align:right"><span></span></div>`).join('')}</div>
       <div class="card stack" style="padding:12px 14px;gap:10px"><h3>Other tests</h3>
         ${(r.others || []).map((o, i) => `<div class="orow">
           <input type="text" data-ro="${i}" data-of="n" value="${esc(o.n)}" placeholder="Test name" aria-label="Test name">
@@ -2291,7 +2349,7 @@ async function fillMg(asked){
       mgNote(ks); persist();   // noted before asking, so closing the app does not start it over
       for (let t = 0; t < 2 && !res; t++){
         if (t){ await pause(60000); await free(); }
-        try { res = await sample.json(mgPrompt(foods), {}); } catch(e){ if (aiReason !== 'relay') break; }
+        try { res = await sample.json(mgPrompt(foods), aiReason === 'relay' ? { quiet: true } : {}); } catch(e){ if (aiReason !== 'relay') break; }
       }
       if (!res){ mgNote(keys); persist(); break; }
       const vals = new Map();
@@ -2786,6 +2844,12 @@ function relaySample(url){
   const call = async (prompt, opts = {}) => {
     const images = await Promise.all((opts.images || []).map(async b => ({ mime: /^image\/(png|webp)$/.test(b.type) ? b.type : 'image/jpeg', data: await blobToB64(b) })));
     const body = JSON.stringify({ prompt, images });
+    for (const wait of opts.quiet ? [] : [3000, 8000]){   // overloaded moments usually pass in seconds
+      try { return await once(body, opts.signal); }
+      catch(e){ if (e.code !== 'overloaded') { if (e.code !== 'dropped') throw e; break; } }
+      await new Promise(res => { const t = setTimeout(res, wait); opts.signal?.addEventListener('abort', () => { clearTimeout(t); res(); }); });
+      if (opts.signal?.aborted) throw { code: 'cancelled' };
+    }
     try { return await once(body, opts.signal); }
     catch(e){
       if (e.code !== 'dropped') throw e;
