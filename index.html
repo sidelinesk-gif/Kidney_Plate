@@ -615,7 +615,7 @@ const labelFor = hm => { const [a, b] = String(hm).split(':').map(Number), h = (
 const autoLabel = () => { const n = new Date(); return labelFor(`${n.getHours()}:${n.getMinutes()}`); };
 
 /* ---------- storage (this phone only) ---------- */
-function fresh(){ return { v:1, ach:{}, achInit:true, profile:{}, custom:{}, weights:{}, meals:[], reports:[], bp:[], lastBackup:null, mgSkip:[], dislikes:[], plan:null }; }
+function fresh(){ return { v:1, ach:{}, achInit:true, profile:{}, custom:{}, weights:{}, meals:[], reports:[], bp:[], lastBackup:null, mgLog:{}, dislikes:[], plan:null }; }
 function cleanAch(a){ const o = {}; if (a && typeof a === 'object') for (const [k, v] of Object.entries(a)) if (/^[a-z0-9_]{1,20}$/.test(k) && /^\d{4}-\d\d-\d\d$/.test(v)) o[k] = v; return o; }
 function cleanProfile(p){
   p = p && typeof p === 'object' ? p : {};
@@ -663,6 +663,12 @@ function cleanReport(r){
     age: num(r.age) && r.age < 120 ? Math.round(r.age) : null, sex: ['male','female'].includes(r.sex) ? r.sex : null,
     values, summary: String(r.summary || '').slice(0,300), tips: Array.isArray(r.tips) ? r.tips.filter(t => typeof t === 'string' && !GENERIC_TIP.test(t)).slice(0,6).map(t => t.slice(0,200)) : [] };
 }
+// Foods whose magnesium was asked for but not answered: { food key: [tries, last day] }. Older data had a plain list of unknown foods.
+function cleanMgLog(d){
+  const o = {}; for (const k of Array.isArray(d.mgSkip) ? d.mgSkip : []) if (typeof k === 'string') o[k] = [9, ''];
+  if (d.mgLog && typeof d.mgLog === 'object') for (const [k, v] of Object.entries(d.mgLog)) if (Array.isArray(v) && Number(v[0]) > 0) o[k] = [Number(v[0]), String(v[1] || '').slice(0, 10)];
+  return o;
+}
 function normalize(d){
   if (!d || typeof d !== 'object') return fresh();
   const w = {};
@@ -675,7 +681,7 @@ function normalize(d){
   if (d.custom && typeof d.custom === 'object') for (const n of NUTS) if (num(d.custom[n.k])) custom[n.k] = Number(d.custom[n.k]);
   const reports = Array.isArray(d.reports) ? d.reports.map(cleanReport).filter(Boolean) : [];
   const bp = Array.isArray(d.bp) ? d.bp.map(cleanBP).filter(Boolean) : [];
-  return { v:1, profile: cleanProfile(d.profile), custom, weights:w, meals, reports, bp, lastBackup: d.lastBackup || null, lastStreak: Number(d.lastStreak) || 0, lastGreatDay: typeof d.lastGreatDay === 'string' ? d.lastGreatDay : '', ach: cleanAch(d.ach), achInit: !!d.achInit, recapSeen: typeof d.recapSeen === 'string' ? d.recapSeen : '', mgSkip: Array.isArray(d.mgSkip) ? d.mgSkip.filter(x => typeof x === 'string').slice(-200) : [], dislikes: cleanDislikes(d.dislikes), plan: cleanStoredPlan(d.plan) };
+  return { v:1, profile: cleanProfile(d.profile), custom, weights:w, meals, reports, bp, lastBackup: d.lastBackup || null, lastStreak: Number(d.lastStreak) || 0, lastGreatDay: typeof d.lastGreatDay === 'string' ? d.lastGreatDay : '', ach: cleanAch(d.ach), achInit: !!d.achInit, recapSeen: typeof d.recapSeen === 'string' ? d.recapSeen : '', mgLog: cleanMgLog(d), dislikes: cleanDislikes(d.dislikes), plan: cleanStoredPlan(d.plan) };
 }
 // Foods the person never wants suggested: short lowercase names, newest last, at most 80.
 const dislikeKey = n => String(n || '').toLowerCase().replace(/\(.*?\)/g, ' ').replace(/[^a-z0-9\u0900-\u097f ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
@@ -1653,6 +1659,63 @@ const OTHERS_PROMPT = [
   'Each item: {"name":"Vitamin D (25-OH)","value":18,"unit":"ng/mL","ref_low":30,"ref_high":100,"flag":"low","group":"other"}. Numbers only (skip results like Nil or Positive). ref_low/ref_high from the printed range, null if none. group is "kidney" for tests that matter for kidney disease (PTH, vitamin D, cystatin C, urine protein, urine pus cells or RBC, ferritin, iron, transferrin saturation, chloride, magnesium), otherwise "other".'
 ].join('\n');
 const TIPS_RULE = () => 'tips: 3 to 5 sharp, specific actions (under 20 words each). Each tip names ONE result from this report with its value, then gives a concrete food swap, portion or daily habit for ' + homeFood() + '. Example: "Potassium 5.4 is high: swap banana and coconut water for apple or pear." Kidney results first, then other out-of-range results. NEVER write generic advice: no "consult/talk to/see your doctor", no "regular check-ups" or "monitor", no "stay healthy/hydrated", no "follow your diet". Never mention medicines or doses. If everything is in range, give tips that keep the best results there.';
+// One report can print results for several dates: previous-result columns, a history table, or several reports in one PDF.
+const HISTORY_PROMPT = () => [
+  'history: results printed for OTHER dates (previous-result columns, a history table, or separate reports on other pages). The newest date goes in report_date, values and others; every other date gets its own history entry. Include EVERY printed date, and read each number from that date\'s own column or row.',
+  'In history use the same units and test names as above. Include a test in others if it is out of range on any of the dates. Only use printed numbers: never estimate from a graph, never repeat a value from another date, leave out blanks, and never use the earlier saved results listed in this message.',
+  `Each date is YYYY-MM-DD, the sample collection date if printed, otherwise the report date. ${/united states|usa/i.test(country()) ? '' : 'Printed dates such as 05/11/26 are day first unless the other dates show otherwise. '}Always copy the date exactly as printed (e.g. "04/05/26") into printed_date for the newest date and into label for each history date. If a history date has no readable day, month or year, use "" for date. history is [] if there is only one date.`
+].join('\n');
+const HISTORY_SHAPE = '"printed_date":"20/11/2026","history":[{"date":"2026-05-02","label":"02/05/2026","values":{"creatinine":1.9},"others":[{"name":"Vitamin D (25-OH)","value":16,"unit":"ng/mL"}]}]';
+// Raw AI replies, in page order → one clean report per date, newest first. Undated columns come last with date ''.
+function splitDates(replies){
+  const good = x => { const t = String(x || ''); if (!/^\d{4}-\d\d-\d\d$/.test(t) || t > todayKey() || t < '1950') return ''; const dt = new Date(t + 'T00:00:00Z'); return !isNaN(dt) && dt.toISOString().slice(0, 10) === t ? t : ''; };
+  // 04/05/26: day or month first is decided here for the whole report, because the AI sometimes mixes them.
+  const cut = t => String(t || '').match(/(?:^|[^\d])(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4}|\d{2})(?!\d)/);
+  const printed = replies.flatMap(r => [r?.printed_date, ...(Array.isArray(r?.history) ? r.history.map(h => h?.label) : [])]).map(cut).filter(Boolean);
+  const monthFirst = printed.some(m => m[1] > 12) ? false : printed.some(m => m[2] > 12) ? true : /united states|usa/i.test(country());
+  const dateOf = (iso, text) => {
+    const m = cut(text); if (!m) return good(iso);
+    const [dd, mm] = monthFirst ? [m[2], m[1]] : [m[1], m[2]];
+    return good(`${m[3].length === 2 ? '20' + m[3] : m[3]}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`) || good(iso);
+  };
+  const by = new Map(), meta = { lab: '', age: null, sex: null }; let n = 0;
+  const put = (key, date, label, values, others, main) => {
+    let e = by.get(key); if (!e) by.set(key, e = { date, label, values: {}, others: [], own: new Set() });
+    if (values && typeof values === 'object') for (const [k, x] of Object.entries(values)){
+      const o = x && typeof x === 'object' ? x : { value: x };
+      // A date's own report beats the copy of it in a later report's "previous" column.
+      if (LBY[k] && Number(o.value) > 0 && (!e.values[k] || (main && !e.own.has(k)))){ e.values[k] = o; if (main) e.own.add(k); }
+    }
+    if (Array.isArray(others)) e.others = main ? others.concat(e.others) : e.others.concat(others);
+  };
+  // Pages without a date continue the report before them, or belong to the first dated one.
+  const dates = replies.map(r => dateOf(r?.report_date, r?.printed_date)), first = dates.find(Boolean) || ''; let cur = first;
+  replies.forEach((r, i) => {
+    if (!r || typeof r !== 'object') return;
+    cur = dates[i] || cur;
+    if (!meta.lab && typeof r.lab === 'string') meta.lab = r.lab;
+    if (!meta.age && num(r.age)) meta.age = r.age;
+    if (!meta.sex && ['male','female'].includes(r.sex)) meta.sex = r.sex;
+    put(cur || '?', cur, '', r.values, r.others, true);
+    for (const h of Array.isArray(r.history) ? r.history.slice(0, 24) : []) if (h && typeof h === 'object'){
+      const d = dateOf(h.date, h.label), label = String(h.label || h.date || '').trim().slice(0, 40);
+      put(d || '?' + (label || ++n), d, label, h.values, h.others, false);
+    }
+  });
+  // Older columns rarely repeat the printed range, so borrow it from the same test on another date.
+  const ref = new Map(), has = v => v != null && v !== '', key = o => otherKey(String(o?.name || ''));
+  for (const e of by.values()) for (const o of e.others) if (o && !ref.has(key(o)) && (has(o.ref_low) || has(o.ref_high))) ref.set(key(o), o);
+  const out = [];
+  for (const e of by.values()){
+    const others = e.others.filter(o => o && typeof o === 'object').map(o => { const m = ref.get(key(o)); return !m || has(o.ref_low) || has(o.ref_high) || (o.unit && m.unit && o.unit !== m.unit) ? o : { ...o, ref_low: m.ref_low, ref_high: m.ref_high, group: o.group || m.group }; });
+    const r = cleanReport({ ...meta, date: e.date, values: e.values, others }); if (!r) continue;
+    r.date = e.date; if (!e.date) r.label = e.label; out.push(r);
+  }
+  out.sort((a, b) => b.date.localeCompare(a.date));
+  if (out.length === 1 && !out[0].date) out[0].date = todayKey();
+  const top = out[0]; for (const r of out) if (r !== top && r.age && r.date && top.date) r.age = Math.max(1, r.age - (top.date.slice(0, 4) - r.date.slice(0, 4)));
+  return out;
+}
 function extractPrompt(from, to, total){
   return [
     `You are reading pages ${from} to ${to} of a ${total}-page medical lab report (attached as images). Other pages are read separately, so only report what is on THESE pages.`,
@@ -1660,8 +1723,9 @@ function extractPrompt(from, to, total){
     'egfr (mL/min/1.73m2, only if printed), creatinine (mg/dL; if µmol/L divide by 88.4), urea (mg/dL; if only BUN is given multiply by 2.14), potassium (mmol/L), sodium (mmol/L), phosphorus (mg/dL), calcium (mg/dL), hemoglobin (g/dL), uacr (urine albumin/creatinine RATIO only, mg/g; if mg/mmol multiply by 8.84), ualb (urine albumin or microalbumin CONCENTRATION, mg/L, not the ratio; if mg/dL multiply by 10), hba1c (%), uric_acid (mg/dL), bicarbonate (mmol/L), albumin (serum, g/dL).',
     'For each value give flag "high", "low" or "normal" using the reference range printed on the report (or a standard adult range if none).',
     OTHERS_PROMPT,
-    'Reply with only JSON in this shape (leave out values not on these pages):',
-    '{"report_date":"2026-11-20","lab":"Lab name","age":62,"sex":"male","values":{"creatinine":{"value":2.1,"flag":"high"}},"others":[]}',
+    HISTORY_PROMPT(),
+    'Reply with only minified JSON in this shape (leave out values not on these pages):',
+    '{"report_date":"2026-11-20","lab":"Lab name","age":62,"sex":"male","values":{"creatinine":{"value":2.1,"flag":"high"}},"others":[],' + HISTORY_SHAPE + '}',
     'report_date is the sample/report date as YYYY-MM-DD, or "" if not on these pages. age and sex only if printed, else null.'
   ].join('\n');
 }
@@ -1684,8 +1748,9 @@ function reportPrompt(){
     'egfr (mL/min/1.73m2, only if printed), creatinine (mg/dL; if µmol/L divide by 88.4), urea (mg/dL; if only BUN is given multiply by 2.14), potassium (mmol/L), sodium (mmol/L), phosphorus (mg/dL), calcium (mg/dL), hemoglobin (g/dL), uacr (urine albumin/creatinine RATIO only, mg/g; if mg/mmol multiply by 8.84), ualb (urine albumin or microalbumin CONCENTRATION, mg/L, not the ratio; if mg/dL multiply by 10), hba1c (%), uric_acid (mg/dL), bicarbonate (mmol/L), albumin (serum, g/dL).',
     'For each value give flag "high", "low" or "normal" using the reference range printed on the report (or a standard adult range if none).',
     OTHERS_PROMPT,
-    'Reply with only JSON in this shape:',
-    '{"report_date":"2026-11-20","lab":"Lab name","age":62,"sex":"male","values":{"creatinine":{"value":2.1,"flag":"high"},"potassium":{"value":5.3,"flag":"high"}},"others":[{"name":"Vitamin D (25-OH)","value":18,"unit":"ng/mL","ref_low":30,"ref_high":100,"flag":"low","group":"other"}],"summary":"One short plain-language sentence on how things look, mentioning any change from earlier results.","tips":["Tip 1","Tip 2","Tip 3"]}',
+    HISTORY_PROMPT(),
+    'Reply with only minified JSON in this shape:',
+    '{"report_date":"2026-11-20","lab":"Lab name","age":62,"sex":"male","values":{"creatinine":{"value":2.1,"flag":"high"},"potassium":{"value":5.3,"flag":"high"}},"others":[{"name":"Vitamin D (25-OH)","value":18,"unit":"ng/mL","ref_low":30,"ref_high":100,"flag":"low","group":"other"}],' + HISTORY_SHAPE + ',"summary":"One short plain-language sentence on how things look, mentioning any change from earlier results.","tips":["Tip 1","Tip 2","Tip 3"]}',
     'report_date is the sample/report date as YYYY-MM-DD, or "" if not shown. age and sex only if printed, else null.',
     TIPS_RULE(),
     'If the images are not a lab report, reply {"values":{},"others":[],"summary":"This does not look like a lab report.","tips":[]}'
@@ -1700,31 +1765,25 @@ async function readReport(){
     if (total <= maxImgs){
       // short report: one call does values, summary and tips
       const res = await sample.json(reportPrompt(), { images: d.imgs, signal: sig });
-      const r = cleanReport({ date: res?.report_date, lab: res?.lab, age: res?.age, sex: res?.sex, values: res?.values, others: res?.others, summary: res?.summary, tips: res?.tips });
-      if (!r) d.err = typeof res?.summary === 'string' && res.summary ? res.summary : 'No test results were found. Try a clearer photo.';
-      else { if (!/^\d{4}-\d\d-\d\d$/.test(res?.report_date || '')) r.date = todayKey(); d.data = r; }
+      const list = splitDates([res]);
+      if (!list.length) d.err = typeof res?.summary === 'string' && res.summary ? res.summary : 'No test results were found. Try a clearer photo.';
+      else { const c = cleanReport({ ...list[0], summary: res?.summary, tips: res?.tips }); Object.assign(list[0], { summary: c.summary, tips: c.tips }); d.list = list; d.data = list[0]; }
     } else {
       // long report: read pages in batches, merge, then one text call for summary + tips
-      const merged = { date: '', lab: '', age: null, sex: null, values: {}, others: [] };
+      const replies = [];
       for (let i = 0; i < total; i += maxImgs){
         const to = Math.min(total, i + maxImgs);
         d.step = `Reading pages ${i+1}–${to} of ${total}…`; if (rdraft === d) renderReportSheet();
         const res = await sample.json(extractPrompt(i+1, to, total), { images: d.imgs.slice(i, to), signal: sig });
-        if (!merged.date && /^\d{4}-\d\d-\d\d$/.test(res?.report_date || '')) merged.date = res.report_date;
-        if (!merged.lab && typeof res?.lab === 'string') merged.lab = res.lab;
-        if (!merged.age && num(res?.age)) merged.age = res.age;
-        if (!merged.sex && ['male','female'].includes(res?.sex)) merged.sex = res.sex;
-        if (res?.values && typeof res.values === 'object') for (const [k, x] of Object.entries(res.values)) if (!merged.values[k] && LBY[k] && Number(x?.value) > 0) merged.values[k] = x;
-        if (Array.isArray(res?.others)) merged.others.push(...res.others);
+        replies.push(res);
       }
-      const r = cleanReport(merged);
+      const list = splitDates(replies), r = list[0];
       if (!r) d.err = 'No test results were found. Try clearer photos.';
       else {
-        if (!merged.date) r.date = todayKey();
         d.step = 'Writing your tips…'; if (rdraft === d) renderReportSheet();
         try { const t = await sample.json(tipsPrompt(r.values, r.others), { signal: sig }); const c = cleanReport({ ...r, summary: t?.summary, tips: t?.tips }); if (c) Object.assign(r, { summary: c.summary, tips: c.tips }); }
         catch(e){ if (e?.code === 'cancelled') throw e; }
-        d.data = r;
+        d.list = list; d.data = r;
       }
     }
   } catch(e){
@@ -1738,6 +1797,8 @@ function closeReport(){
   rctl?.abort(); rdraft?.urls?.forEach(u => URL.revokeObjectURL(u));
   rdraft = null; $('#rsheet').hidden = true; if (!draft) document.body.style.overflow = '';
 }
+const rDateText = r => r.date ? esc(fmtDate(r.date, { day:'numeric', month:'short', year:'numeric' })) : 'Date missing';
+const rNewest = list => list.reduce((a, b) => b.date > a.date ? b : a);
 function renderReportSheet(){
   const d = rdraft; if (!d) return;
   const r = d.data;
@@ -1747,7 +1808,9 @@ function renderReportSheet(){
     ${d.busy ? `<div class="card thinking"><span class="spinner" aria-hidden="true"></span><div style="flex:1"><b>${esc(d.step)}</b></div><button class="btn" data-act="rClose">Stop</button></div>` : ''}
     ${d.err ? `<div class="alert warn" role="alert"><span>${esc(d.err)}</span>${d.imgs.length && aiReady() && !d.busy ? '<div class="row" style="margin-top:6px"><button class="btn" data-act="rRetry">Try again</button></div>' : ''}</div>` : ''}
     ${r ? `
-      <div class="field"><label for="r-date">Report date</label><input id="r-date" type="date" data-rf="date" value="${r.date}" max="${todayKey()}"></div>
+      ${d.list?.length > 1 ? `<div class="stack" style="gap:8px"><h3>${d.list.length} dates found</h3><div class="seg" role="group" aria-label="Dates on this report">${d.list.map((x, i) => `<button type="button" data-act="rDate" data-i="${i}" aria-pressed="${x === r}">${rDateText(x)}</button>`).join('')}</div></div>` : ''}
+      <div class="field"><label for="r-date">Report date</label><input id="r-date" type="date" data-rf="date" value="${r.date}" max="${todayKey()}">${r.label ? `<p class="muted small" style="margin:4px 0 0">Printed on the report as: ${esc(r.label)}</p>` : ''}</div>
+      ${d.list?.length > 1 && r !== rNewest(d.list) && S.reports.some(x => x.date === r.date) ? '<p class="muted small" style="margin:0">Already saved. Only missing results will be added.</p>' : ''}
       <div class="card" style="padding:4px 14px">${LABS.filter(L => d.manual || r.values[L.k]).map(L => `<div class="lab"><label for="rv-${L.k}">${L.label} <span class="u">${L.unit}</span></label><input id="rv-${L.k}" type="number" inputmode="decimal" step="any" min="0" data-rv="${L.k}" value="${r.values[L.k]?.value ?? ''}" placeholder="–" style="width:96px;min-height:40px;text-align:right"><span></span></div>`).join('')}</div>
       <div class="card stack" style="padding:12px 14px;gap:10px"><h3>Other tests</h3>
         ${(r.others || []).map((o, i) => `<div class="orow">
@@ -1759,14 +1822,28 @@ function renderReportSheet(){
           <button class="rmbtn" data-act="rRmOther" data-i="${i}" aria-label="Remove this test">Remove</button></div>`).join('')}
         <div><button class="btn" data-act="rAddOther">+ Add another test</button></div>
       </div>
-      <div class="sheetfoot"><button class="btn primary eat-go" data-act="rSave">Save report</button></div>` : '<div class="sheetfoot"></div>'}
+      ${d.list?.length > 1 ? '<div><button class="btn" data-act="rRmDate">Remove this date</button></div>' : ''}
+      <div class="sheetfoot"><button class="btn primary eat-go" data-act="rSave">${d.list?.length > 1 ? `Save all ${d.list.length} dates` : 'Save report'}</button></div>` : '<div class="sheetfoot"></div>'}
   `;
 }
 function saveReport(){
-  let r = rdraft?.data; if (!r) return;
-  const last = sortedReports().pop();
-  r = cleanReport({ ...r, age: r.age ?? last?.age, sex: r.sex ?? last?.sex });
-  if (!r){ toast('Type at least one result first'); return; }
+  if (!rdraft?.data) return;
+  const list = rdraft.list || [rdraft.data], undated = list.find(x => !x.date);
+  if (undated){ rdraft.data = undated; renderReportSheet(); $('#r-date')?.focus(); toast('Add the missing date first'); return; }
+  const last = sortedReports().pop(), newest = rNewest(list), clean = x => cleanReport({ ...x, age: x.age ?? last?.age, sex: x.sex ?? last?.sex });
+  let r = clean(newest);
+  if (!r){ rdraft.data = newest; renderReportSheet(); toast('Type at least one result first'); return; }
+  let saved = 1;
+  // Earlier dates first: what is already saved for a date wins, unless it was corrected on this screen.
+  for (const x of list) if (x !== newest){
+    const c = clean(x); if (!c) continue;
+    saved++;
+    const same = S.reports.find(y => y.date === c.date); if (!same){ S.reports.push(c); continue; }
+    const fixed = new Set((x.others || []).filter(o => o.ed).map(o => otherKey(String(o.n)))), ok = new Map(c.others.map(o => [o.k, o]));
+    for (const o of same.others || []) if (!fixed.has(o.k) || !ok.has(o.k)) ok.set(o.k, o);
+    const values = { ...c.values, ...same.values }; for (const k of Object.keys(x.ed || {})) if (c.values[k]) values[k] = c.values[k];
+    Object.assign(same, { values, others: [...ok.values()], lab: same.lab || c.lab, age: same.age ?? c.age, sex: same.sex ?? c.sex });
+  }
   const before = sortedReports().filter(x => x.date < r.date).pop();
   // Same date as a saved report: merge into it (new values win), so re-uploads and split reports don't duplicate.
   const same = S.reports.find(x => x.date === r.date);
@@ -1781,7 +1858,7 @@ function saveReport(){
   const e1 = egfrOf(r), e0 = before ? egfrOf(before) : null;
   if (e1 && e0 && e1.v > e0.v) celebrate('Kidney function improved', `eGFR is up ${fmt(e1.v - e0.v)} since your last report. Whatever you are doing is working.`, true);
   else if (e1 && e0 && e1.v === e0.v) celebrate('Holding steady', 'Your eGFR has not dropped since the last report.', false);
-  else toast('Report saved');
+  else toast(saved > 1 ? `${saved} dates saved` : 'Report saved');
 }
 const isOther = k => k.startsWith('o:');
 const otherIn = (r, k) => (r.others || []).find(o => o.k === k);
@@ -2138,15 +2215,29 @@ function editMeal(id){
 }
 
 /* ---------- magnesium for meals saved before it was tracked ---------- */
-let mgBusy = false, mgAgain = false, mgDone = 0, mgTotal = 0, mgErr = false;
-const mgTried = new Set();   // asked in this app open, so nothing loops
+let mgBusy = false, mgAgain = false;
+const MG_TRIES = 3;   // days to ask about one food before leaving it alone
 const mgKey = it => [it.name.trim().toLowerCase(), it.portion.trim().toLowerCase(), it.portion.trim() ? '' : Math.round(it.base.cal)].join('|');
 const mgLists = () => S.meals.map(m => m.items).concat((S.plan?.meals || []).map(m => m.items));
-// Each different food + portion once. mgx marks a rough value from the built-in list, to be asked again later.
+// Each different food + portion once. mgx marks a rough value from the built-in list, to be asked again on another day.
+// A food without an answer, whatever the reason, is asked at most once a day and on MG_TRIES days in all.
 function mgQueue(){
-  const q = new Map(), skip = new Set(S.mgSkip);
-  for (const items of mgLists()) for (const it of items) if (it.base.mg == null || it.mgx){ const k = mgKey(it); if (!q.has(k) && !mgTried.has(k) && !skip.has(k)) q.set(k, it); }
+  const q = new Map(), today = todayKey();
+  for (const items of mgLists()) for (const it of items) if (it.base.mg == null || it.mgx){ const k = mgKey(it), t = S.mgLog[k]; if (!q.has(k) && !(t && (t[0] >= MG_TRIES || t[1] === today))) q.set(k, it); }
   return q;
+}
+const mgNote = keys => { const today = todayKey(); for (const k of keys){ const t = S.mgLog[k]; if (t?.[1] !== today) S.mgLog[k] = [(t?.[0] || 0) + 1, today]; } };
+// The same food with a real value in another meal answers for free, scaled by calories.
+function mgFromMeals(){
+  const known = new Map(), vals = new Map(), nm = it => it.name.trim().toLowerCase();
+  for (const items of mgLists()) for (const it of items) if (it.base.mg != null && !it.mgx){ const n = nm(it); if (!known.has(n)) known.set(n, []); known.get(n).push(it); }
+  if (known.size) for (const items of mgLists()) for (const it of items) if (it.base.mg == null || it.mgx){
+    const k = mgKey(it), xs = known.get(nm(it)); if (!xs || vals.has(k)) continue;
+    const same = xs.find(x => mgKey(x) === k); if (same){ vals.set(k, same.base.mg); continue; }
+    const x = it.base.cal > 0 ? xs.find(x => x.base.cal > 0 && it.base.cal / x.base.cal >= .25 && it.base.cal / x.base.cal <= 4) : null;
+    if (x) vals.set(k, mgVal(x.base.mg * it.base.cal / x.base.cal));
+  }
+  return vals;
 }
 function mgApply(vals, rough){
   let n = 0;
@@ -2178,41 +2269,42 @@ function mgPrompt(foods){
 function mgRender(){
   const typing = document.activeElement?.closest?.('#view') && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
   const dirty = [...document.querySelectorAll('#view input, #view textarea')].some(x => x.type !== 'file' && x.value !== x.defaultValue);
-  const st = $('#mgStat'); if (st) st.textContent = mgStatText();
   if (!typing && !dirty) render();
 }
-const mgStatText = () => mgBusy ? `${mgDone} of ${mgTotal} foods done` : 'Done';
+// Quiet background work: no banner, and it waits while the person is using the food reader.
 async function fillMg(asked){
   if (mgBusy){ mgAgain = true; return; }
+  let changed = mgApply(mgFromMeals(), false);
   // Inside Claude the first request asks for permission, so wait for a tap unless it is already granted.
   const ai = aiReady() && sample, needTap = ai && !asked && aiReason !== 'relay' && aiReason !== 'perm-granted';
-  const all = mgQueue(); if (!all.size || needTap) return;
-  mgBusy = true; mgErr = false; mgDone = 0; mgTotal = all.size; mgRender();
-  const keys = [...all.keys()]; let changed = 0, failed = !ai;
+  const all = mgQueue(); if (!all.size || needTap){ if (changed) mgRender(); return; }
+  mgBusy = true;
+  const pause = ms => new Promise(r => setTimeout(r, ms)), free = async () => { while (draft?.busy || rdraft?.busy || planBusy) await pause(2000); };
   try {
-    for (let a = 0; a < keys.length && !failed; a += 40){
-      const ks = keys.slice(a, a + 40), foods = ks.map(k => all.get(k));
-      let res; try { res = await sample.json(mgPrompt(foods), {}); } catch(e){ failed = true; break; }
-      const vals = new Map(), rows = Array.isArray(res?.foods) ? res.foods : [];
-      for (const r of rows){ const k = ks[r?.i]; if (k == null) continue; const v = mgVal(r.magnesium_mg); if (v != null) vals.set(k, v); else if (r.magnesium_mg === null && !S.mgSkip.includes(k)) S.mgSkip.push(k); }
-      S.mgSkip = S.mgSkip.slice(-200); ks.forEach(k => mgTried.add(k));
-      changed += mgApply(vals, false); persist();
-      mgDone = Math.min(keys.length, a + 40); mgRender();
+    // Rough values straight away; real ones replace them.
+    const rough = new Map(); for (const [k, it] of all) if (it.base.mg == null){ const v = mgFromList(it); if (v != null) rough.set(k, v); }
+    changed += mgApply(rough, true); mgRender();
+    const keys = [...all.keys()];
+    for (let a = 0; ai && a < keys.length; a += 40){
+      const ks = keys.slice(a, a + 40), foods = ks.map(k => all.get(k)); let res = null;
+      await free();
+      mgNote(ks); persist();   // noted before asking, so closing the app does not start it over
+      for (let t = 0; t < 2 && !res; t++){
+        if (t){ await pause(60000); await free(); }
+        try { res = await sample.json(mgPrompt(foods), {}); } catch(e){ if (aiReason !== 'relay') break; }
+      }
+      if (!res){ mgNote(keys); persist(); break; }
+      const vals = new Map();
+      for (const r of Array.isArray(res.foods) ? res.foods : []){ const k = ks[r?.i]; if (k == null) continue; const v = mgVal(r.magnesium_mg); if (v != null) vals.set(k, v); else if (r.magnesium_mg === null) S.mgLog[k] = [MG_TRIES, todayKey()]; }
+      for (const k of vals.keys()) delete S.mgLog[k];
+      mgApply(vals, false); mgApply(mgFromMeals(), false); persist(); mgRender();
     }
-    if (failed){
-      const vals = new Map(); for (const [k, it] of mgQueue()){ const v = mgFromList(it); if (v != null) vals.set(k, v); }
-      changed += mgApply(vals, true); mgErr = !!ai;
-    }
-  } finally { mgBusy = false; mgRender(); }
-  if (changed && mgTotal > 10) toast(mgErr ? 'Magnesium filled in roughly for now' : 'Magnesium added to your past meals');
-  if (mgAgain){ mgAgain = false; if (!mgErr) fillMg(asked); }
+  } finally { mgBusy = false; }
+  if (mgAgain){ mgAgain = false; fillMg(asked); }
 }
 function mgCard(){
-  if (mgBusy && mgTotal > 10) return `<section class="card thinking" aria-live="polite"><span class="spinner" aria-hidden="true"></span><div style="flex:1"><b>Adding magnesium to past meals</b><div class="muted small" id="mgStat">${mgStatText()}</div></div></section>`;
-  if (mgBusy || !aiReady()) return '';
-  if (mgErr) return `<section class="card row" style="gap:12px"><p class="small" style="flex:1;min-width:0;margin:0">Some past magnesium values are missing or rough, because the food reader could not be reached. The app will try again next time it opens.</p><button class="btn" data-act="mgGo">Try now</button></section>`;
-  if (aiReason !== 'relay' && aiReason !== 'perm-granted' && !mgTried.size && mgQueue().size) return `<section class="card row" style="gap:12px"><p class="small" style="flex:1;min-width:0;margin:0">Magnesium is now tracked. Claude can estimate it for past meals.</p><button class="btn" data-act="mgGo">Fill in</button></section>`;
-  return '';
+  if (mgBusy || !aiReady() || aiReason === 'relay' || aiReason === 'perm-granted' || !mgQueue().size) return '';
+  return `<section class="card row" style="gap:12px"><p class="small" style="flex:1;min-width:0;margin:0">Magnesium is now tracked. Claude can estimate it for past meals.</p><button class="btn" data-act="mgGo">Fill in</button></section>`;
 }
 
 /* ---------- plan my day ---------- */
@@ -2540,6 +2632,8 @@ document.addEventListener('click', async e => {
     case 'rClose': closeReport(); break;
     case 'rRetry': readReport(); break;
     case 'rSave': saveReport(); break;
+    case 'rDate': if (rdraft?.list?.[i]){ rdraft.data = rdraft.list[i]; renderReportSheet(); } break;
+    case 'rRmDate': if (rdraft?.list?.length > 1 && arm('rRmDate', b, 'Tap again to remove')){ rdraft.list = rdraft.list.filter(x => x !== rdraft.data); rdraft.data = rdraft.list[0]; renderReportSheet(); } break;
     case 'rAddOther': if (rdraft?.data){ (rdraft.data.others ||= []).push({ n:'', v:'', u:'', lo:'', hi:'', f:'', g:'other' }); renderReportSheet(); setTimeout(() => { const ins = document.querySelectorAll('#rsheetPanel [data-of="n"]'); ins[ins.length - 1]?.focus(); }, 30); } break;
     case 'rRmOther': if (rdraft?.data?.others){ rdraft.data.others.splice(i, 1); renderReportSheet(); } break;
     case 'labMetric': labMetric = b.dataset.k; render(); break;
@@ -2559,9 +2653,9 @@ document.addEventListener('input', e => {
     return;
   }
   if (t.dataset.bp){ bpForm[t.dataset.bp] = t.value; return; }
-  if (rdraft?.data && t.dataset.rf === 'date'){ if (/^\d{4}-\d\d-\d\d$/.test(t.value)) rdraft.data.date = t.value; return; }
-  if (rdraft?.data && t.dataset.ro != null){ const o = rdraft.data.others?.[Number(t.dataset.ro)]; if (o){ o[t.dataset.of] = t.value; if (t.dataset.of !== 'n' && t.dataset.of !== 'u') o.f = ''; } return; }
-  if (rdraft?.data && t.dataset.rv){ const v = Number(t.value), k = t.dataset.rv; if (Number.isFinite(v) && v > 0) rdraft.data.values[k] = { value: v, flag: '' }; else if (rdraft.manual) delete rdraft.data.values[k]; return; }
+  if (rdraft?.data && t.dataset.rf === 'date'){ if (/^\d{4}-\d\d-\d\d$/.test(t.value)) { rdraft.data.date = t.value; const c = $('#rsheetPanel [data-act="rDate"][aria-pressed="true"]'); if (c) c.innerHTML = rDateText(rdraft.data); } return; }
+  if (rdraft?.data && t.dataset.ro != null){ const o = rdraft.data.others?.[Number(t.dataset.ro)]; if (o){ o.ed = 1; o[t.dataset.of] = t.value; if (t.dataset.of !== 'n' && t.dataset.of !== 'u') o.f = ''; } return; }
+  if (rdraft?.data && t.dataset.rv){ const v = Number(t.value), k = t.dataset.rv; if (Number.isFinite(v) && v > 0){ rdraft.data.values[k] = { value: v, flag: '' }; (rdraft.data.ed ||= {})[k] = 1; } else if (rdraft.manual || t.value === '') delete rdraft.data.values[k]; return; }
   if (draft && t.dataset.f && t.closest('#sheetPanel')){
     const it = draft.items[Number(t.dataset.i)]; if (!it) return;
     if (t.dataset.f === 'name'){ if (it.origName == null) it.origName = it.name; it.name = t.value.slice(0, 80); }
